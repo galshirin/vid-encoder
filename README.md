@@ -57,7 +57,7 @@ You should see `h264_videotoolbox` and `hevc_videotoolbox`.
 From the project directory:
 
 ```bash
-cd /Users/galshirin/Development/vid-encoder
+cd ~/vid-encoder
 ./run.sh
 ```
 
@@ -72,12 +72,12 @@ pip install -r requirements.txt
 python -m app
 ```
 
-Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) on this Mac. The header also shows a LAN URL such as `http://10.x.x.x:8080` for other computers. Default bind is **0.0.0.0:8080**.
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) on this Mac. The header also shows a LAN URL such as `http://<mac-lan-ip>:8080` for other computers. Default bind is **0.0.0.0:8080**.
 
 ## Access from another computer
 
 1. Start the app on the Mac that has FFmpeg / VideoToolbox.
-2. On this Mac, copy the LAN URL from the UI (or `http://<this-Mac-LAN-IP>:8080`).
+2. On this Mac, copy the LAN URL from the UI (or `http://<mac-lan-ip>:8080`).
 3. On the other device, open that URL in a browser. Use **Browse** or paste `/Users/...` / `/Volumes/...` paths. Do **not** use **Open… / Save…** remotely — those native dialogs appear on the host Mac only.
 4. macOS may prompt to allow incoming connections for Python. Allow it (Firewall → allow `Python` / the app).
 
