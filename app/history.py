@@ -80,6 +80,45 @@ def stat_size(path: Optional[str]) -> Optional[int]:
     return None
 
 
+def file_birthtime(path: Optional[str]) -> Optional[float]:
+    if not path:
+        return None
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    raw = getattr(st, "st_birthtime", None)
+    if raw not in (None, 0):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def format_created_ts(ts: Optional[float]) -> str:
+    if ts is None:
+        return "—"
+    try:
+        dt = datetime.fromtimestamp(float(ts))
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "—"
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def format_iso_short(iso: Optional[str]) -> str:
+    if not iso:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
+        return dt.strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        text = str(iso).replace("T", " ")
+        return text[:16] if text else "—"
+
+
 def elapsed_seconds(started_at: Optional[str], finished_at: Optional[str]) -> Optional[float]:
     if not started_at or not finished_at:
         return None
@@ -97,12 +136,75 @@ def _file_name(path: Optional[str]) -> str:
     return Path(path).name
 
 
+def collect_history_media(job: dict[str, Any]) -> dict[str, Any]:
+    """Probe output after success; use input duration when there is no output."""
+    from app.duration import probe_media
+
+    raw_status = job.get("status") or "failed"
+    status = _JOB_STATUS_MAP.get(raw_status, "failed")
+    input_path = job.get("input_path") or ""
+    output_path = job.get("output_path") or ""
+    if status == "success" and output_path:
+        media = probe_media(output_path, timeout=8)
+        return {
+            "length_seconds": media.get("duration"),
+            "output_width": media.get("width"),
+            "output_height": media.get("height"),
+            "output_bit_rate": media.get("bit_rate"),
+            "output_created_ts": file_birthtime(output_path),
+        }
+    probe = job.get("probe") or {}
+    duration = probe.get("duration")
+    if duration is None and input_path:
+        media = probe_media(input_path, timeout=8)
+        duration = media.get("duration")
+    return {
+        "length_seconds": duration,
+        "output_width": None,
+        "output_height": None,
+        "output_bit_rate": None,
+        "output_created_ts": None,
+    }
+
+
+def _media_display_fields(
+    *,
+    length_seconds: Optional[float] = None,
+    output_width: Optional[int] = None,
+    output_height: Optional[int] = None,
+    output_bit_rate: Optional[int] = None,
+    output_created_ts: Optional[float] = None,
+    finished_at: Optional[str] = None,
+) -> dict[str, Any]:
+    from app.duration import bitrate_label, length_label, resolution_label
+
+    created_label = format_created_ts(output_created_ts)
+    if created_label == "—":
+        created_label = format_iso_short(finished_at)
+    return {
+        "length_seconds": length_seconds,
+        "length_label": length_label(length_seconds),
+        "output_width": output_width,
+        "output_height": output_height,
+        "output_resolution_label": resolution_label(output_width, output_height),
+        "output_bit_rate": output_bit_rate,
+        "output_bitrate_label": bitrate_label(output_bit_rate),
+        "output_created_ts": output_created_ts,
+        "created_label": created_label,
+    }
+
+
 def record_from_job(
     job: dict[str, Any],
     *,
     input_size_bytes: Optional[int] = None,
     output_size_bytes: Optional[int] = None,
     elapsed: Optional[float] = None,
+    length_seconds: Optional[float] = None,
+    output_width: Optional[int] = None,
+    output_height: Optional[int] = None,
+    output_bit_rate: Optional[int] = None,
+    output_created_ts: Optional[float] = None,
 ) -> dict[str, Any]:
     raw_status = job.get("status") or "failed"
     status = _JOB_STATUS_MAP.get(raw_status, "failed")
@@ -127,6 +229,14 @@ def record_from_job(
 
     input_path = job.get("input_path") or ""
     output_path = job.get("output_path") or ""
+    media = _media_display_fields(
+        length_seconds=length_seconds,
+        output_width=output_width,
+        output_height=output_height,
+        output_bit_rate=output_bit_rate,
+        output_created_ts=output_created_ts,
+        finished_at=finished,
+    )
     return {
         "id": job.get("id"),
         "input_path": input_path,
@@ -147,7 +257,22 @@ def record_from_job(
         "elapsed_label": format_elapsed(elapsed),
         "started_at": started,
         "finished_at": finished,
+        **media,
     }
+
+
+def public_history_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Fill missing labels for old records without rewriting the file."""
+    out = dict(item)
+    out.setdefault("length_label", "—")
+    out.setdefault("output_resolution_label", "—")
+    out.setdefault("output_bitrate_label", "—")
+    if not out.get("created_label"):
+        if out.get("output_created_ts") is not None:
+            out["created_label"] = format_created_ts(out.get("output_created_ts"))
+        else:
+            out["created_label"] = format_iso_short(out.get("finished_at"))
+    return out
 
 
 def _read_unlocked() -> list[dict[str, Any]]:
@@ -173,7 +298,7 @@ def _write_unlocked(items: list[dict[str, Any]]) -> None:
 
 def list_history() -> list[dict[str, Any]]:
     with _lock:
-        return list(_read_unlocked())
+        return [public_history_item(item) for item in _read_unlocked()]
 
 
 def append_record(record: dict[str, Any]) -> dict[str, Any]:

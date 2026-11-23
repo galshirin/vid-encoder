@@ -6,6 +6,23 @@ import uuid
 from pathlib import Path
 from typing import Iterable, Optional
 
+AUDIO_EXTENSIONS = {
+    ".mp3",
+    ".m4a",
+    ".aac",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".oga",
+    ".wma",
+    ".aiff",
+    ".aif",
+    ".opus",
+    ".caf",
+    ".ac3",
+    ".eac3",
+}
+
 VIDEO_EXTENSIONS = {
     ".mp4",
     ".m4v",
@@ -24,6 +41,12 @@ VIDEO_EXTENSIONS = {
     ".ogv",
     ".mxf",
 }
+
+MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
+
+
+def is_media_suffix(suffix: str) -> bool:
+    return (suffix or "").lower() in MEDIA_EXTENSIONS
 
 
 class PathError(ValueError):
@@ -101,6 +124,33 @@ def ensure_allowed(path: Path) -> Path:
     return path
 
 
+def entry_stat_fields(entry: os.DirEntry, *, is_file: bool) -> dict:
+    """Size, mtime, and birth time (macOS st_birthtime) for a directory entry."""
+    size = None
+    mtime = None
+    birthtime = None
+    try:
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return {"size": None, "mtime": None, "birthtime": None}
+    if is_file:
+        try:
+            size = int(st.st_size)
+        except (TypeError, ValueError, OverflowError):
+            size = None
+    try:
+        mtime = float(st.st_mtime)
+    except (TypeError, ValueError):
+        mtime = None
+    raw_birth = getattr(st, "st_birthtime", None)
+    if raw_birth not in (None, 0):
+        try:
+            birthtime = float(raw_birth)
+        except (TypeError, ValueError):
+            birthtime = None
+    return {"size": size, "mtime": mtime, "birthtime": birthtime}
+
+
 def parent_or_none(path: Path) -> Optional[str]:
     parent = path.parent
     if parent == path or str(parent) == "/":
@@ -122,7 +172,11 @@ def list_dir(path: str, videos_only: bool = False) -> dict:
                     "path": item["path"],
                     "type": "dir",
                     "size": None,
+                    "mtime": None,
+                    "birthtime": None,
                     "is_video": False,
+                    "is_media": False,
+                    "duration": None,
                 }
                 for item in shortcuts()
             ],
@@ -153,21 +207,21 @@ def list_dir(path: str, videos_only: bool = False) -> dict:
                     continue
                 suffix = Path(entry.name).suffix.lower()
                 is_video = is_file and suffix in VIDEO_EXTENSIONS
+                is_media = is_file and is_media_suffix(suffix)
                 if videos_only and is_file and not is_video:
                     continue
-                size = None
-                if is_file:
-                    try:
-                        size = int(entry.stat(follow_symlinks=False).st_size)
-                    except OSError:
-                        size = None
+                meta = entry_stat_fields(entry, is_file=is_file)
                 entries.append(
                     {
                         "name": entry.name + ("/" if is_dir else ""),
                         "path": str(directory / entry.name),
                         "type": "dir" if is_dir else "file",
-                        "size": size,
+                        "size": meta["size"],
+                        "mtime": meta["mtime"],
+                        "birthtime": meta["birthtime"],
                         "is_video": is_video,
+                        "is_media": is_media,
+                        "duration": None,
                         "symlink": is_link,
                     }
                 )

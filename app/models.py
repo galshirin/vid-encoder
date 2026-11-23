@@ -47,6 +47,21 @@ class PickSaveBody(BaseModel):
     default_name: str = "video_encoded.mp4"
 
 
+class DurationFile(BaseModel):
+    path: str
+    size: Optional[int] = None
+    mtime: Optional[float] = None
+
+    @field_validator("path")
+    @classmethod
+    def strip_duration_path(cls, value: str) -> str:
+        return (value or "").strip()
+
+
+class DurationRequest(BaseModel):
+    files: list[DurationFile] = Field(default_factory=list, max_length=64)
+
+
 class JobPublic(BaseModel):
     id: str
     status: JobStatus

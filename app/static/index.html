@@ -64,26 +64,19 @@
 
             <div id="probe" class="probe hidden"></div>
 
-            <div class="grid-2">
-              <fieldset class="seg">
-                <legend>Video codec</legend>
-                <div class="seg-row" role="radiogroup" aria-label="Video codec">
-                  <label class="seg-opt">
-                    <input type="radio" name="codec" value="h264" />
-                    <span>H.264</span>
-                  </label>
-                  <label class="seg-opt">
-                    <input type="radio" name="codec" value="hevc" checked />
-                    <span>HEVC</span>
-                  </label>
-                </div>
-              </fieldset>
-
-              <label class="field">
-                <span>Encoder profile</span>
-                <select id="profile" name="profile"></select>
-              </label>
-            </div>
+            <fieldset class="seg">
+              <legend>Video codec</legend>
+              <div class="seg-row" role="radiogroup" aria-label="Video codec">
+                <label class="seg-opt">
+                  <input type="radio" name="codec" value="h264" />
+                  <span>H.264</span>
+                </label>
+                <label class="seg-opt">
+                  <input type="radio" name="codec" value="hevc" checked />
+                  <span>HEVC</span>
+                </label>
+              </div>
+            </fieldset>
 
             <fieldset class="seg">
               <legend>Encoder preset</legend>
@@ -138,6 +131,9 @@
                 </label>
                 <p class="blurb">0.5 is half size. Width and height stay even for the codec.</p>
               </div>
+              <p id="scale-warning" class="warn hidden" role="status">
+                This target isn’t an exact pixel size and would be rounded.
+              </p>
             </fieldset>
 
             <details class="cmd">

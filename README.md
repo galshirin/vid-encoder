@@ -7,22 +7,18 @@ The UI is bound to **0.0.0.0:8080**, so this Mac and other devices on the same L
 ## Requirements
 
 - macOS on Apple silicon (this project targets an M-series Mac)
-- Python 3.9+
-- FFmpeg with VideoToolbox encoders
+- Python 3.9+ (Xcode Command Line Tools `python3` is enough)
+- FFmpeg with VideoToolbox encoders (`h264_videotoolbox` / `hevc_videotoolbox`)
+- Homebrew is only needed if FFmpeg is not already installed
 
-Install FFmpeg with Homebrew:
+### Python 3
 
-```bash
-brew install ffmpeg
-```
-
-Confirm the hardware encoders exist:
+If `python3 --version` is missing, install Command Line Tools:
 
 ```bash
-ffmpeg -hide_banner -encoders | grep videotoolbox
+xcode-select --install
+python3 --version
 ```
-
-You should see `h264_videotoolbox` and `hevc_videotoolbox`.
 
 If `python3` fails with an Xcode license error, point it at Command Line Tools first:
 
@@ -30,19 +26,53 @@ If `python3` fails with an Xcode license error, point it at Command Line Tools f
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 ```
 
+`./run.sh` sets that automatically when CLT Python is present.
+
+### Homebrew (if you need it for FFmpeg)
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+On Apple silicon, put Homebrew on your PATH (add to `~/.zprofile` if it is not already there):
+
+```bash
+echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
+eval "$(/opt/homebrew/bin/brew shellenv)"
+```
+
+The app also looks for `ffmpeg` in `/opt/homebrew/bin` if it is not on `PATH`.
+
+### FFmpeg
+
+```bash
+brew install ffmpeg
+ffmpeg -hide_banner -encoders | grep videotoolbox
+```
+
+You should see `h264_videotoolbox` and `hevc_videotoolbox`.
+
 ## Run
+
+From the project directory:
 
 ```bash
 cd /Users/galshirin/Development/vid-encoder
+./run.sh
+```
+
+`./run.sh` creates `.venv` if needed, installs `requirements.txt` (`fastapi`, `uvicorn`, `pydantic`, …), and starts `python -m app`.
+
+Manual equivalent:
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 python -m app
 ```
 
-Or: `./run.sh`
-
-Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) on this Mac. The header also shows a LAN URL such as `http://10.x.x.x:8080` for other computers.
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) on this Mac. The header also shows a LAN URL such as `http://10.x.x.x:8080` for other computers. Default bind is **0.0.0.0:8080**.
 
 ## Access from another computer
 

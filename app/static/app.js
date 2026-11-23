@@ -8,7 +8,22 @@ const state = {
   probe: null,
   browserMode: "input",
   browserPath: "",
+  browserEntries: [],
+  browserParent: null,
+  browserTruncated: false,
+  browserSort: { key: "name", dir: "asc" },
+  durationRequestId: 0,
+  durationInFlight: new Set(),
+  durationProbeBusy: false,
+  durationNeedsRefresh: false,
+  outputTiedToInput: "",
+  outputUserEdited: false,
+  sourceSize: null,
 };
+
+const DURATION_OVERSCAN = 30;
+const DURATION_BATCH_LIMIT = 64;
+let durationScrollTimer = null;
 
 const formError = $("form-error");
 const banner = $("banner");
@@ -79,29 +94,11 @@ async function api(url, options = {}) {
   return data;
 }
 
-function profilesFor(codec) {
-  const profiles = (state.status && state.status.profiles && state.status.profiles[codec]) ||
-    (codec === "hevc" ? ["main", "main10"] : ["baseline", "main", "high"]);
-  return profiles;
-}
-
-function fillProfiles() {
-  const defaults = (state.status && state.status.defaults) || {};
-  const codec = selected("codec") || defaults.codec || "hevc";
-  const select = $("profile");
-  const current = select.value;
-  const profiles = profilesFor(codec);
-  const preferred = codec === "hevc" ? "main" : "high";
-  select.innerHTML = profiles
-    .map((p) => `<option value="${p}">${p}</option>`)
-    .join("");
-  select.value = profiles.includes(current) ? current : preferred;
-}
-
 function updateResMode() {
   const mode = selected("res_mode");
   $("res-pixels").classList.toggle("hidden", mode !== "pixels");
   $("res-factor").classList.toggle("hidden", mode !== "factor");
+  updateScaleWarning();
 }
 
 function updatePresetBlurb() {
@@ -130,7 +127,6 @@ function jobPayload() {
     input_path: $("input-path").value.trim(),
     output_path: $("output-path").value.trim(),
     codec: selected("codec"),
-    profile: $("profile").value,
     preset: selected("preset"),
     resolution,
   };
@@ -155,7 +151,6 @@ function applyFormDefaults() {
   if (codec) codec.checked = true;
   const preset = document.querySelector(`input[name="preset"][value="${defaults.preset || "speed"}"]`);
   if (preset) preset.checked = true;
-  fillProfiles();
   updatePresetBlurb();
 }
 
@@ -184,24 +179,29 @@ async function probeInput() {
   const path = $("input-path").value.trim();
   if (!path.startsWith("/")) {
     state.probe = null;
+    state.sourceSize = null;
     renderProbe(null);
+    updateScaleWarning();
     return;
   }
+  refreshOutputFromInput(path);
   try {
     const data = await api("/api/probe", {
       method: "POST",
       body: JSON.stringify({ path }),
     });
     state.probe = data.probe;
-    renderProbe(data.probe);
-    if (!$("output-path").value.trim() && data.suggested_output) {
-      $("output-path").value = data.suggested_output;
+    if (data.probe && data.probe.width && data.probe.height) {
+      state.sourceSize = { w: data.probe.width, h: data.probe.height };
     }
+    renderProbe(data.probe);
     showError("");
+    updateScaleWarning();
     previewCommand();
   } catch (err) {
     state.probe = null;
     renderProbe(null);
+    updateScaleWarning();
     showError(err.message);
   }
 }
@@ -272,6 +272,16 @@ function resolutionLabel(spec) {
   return ["max", w, h].filter(Boolean).join(" ");
 }
 
+function historyCreatedLabel(item) {
+  if (item && item.output_created_ts != null && item.output_created_ts !== "") {
+    const formatted = formatDate(item.output_created_ts);
+    if (formatted && formatted !== "—") return formatted;
+  }
+  if (item && item.created_label) return item.created_label;
+  if (item && item.finished_at) return item.finished_at.replace("T", " ").slice(0, 16);
+  return "—";
+}
+
 function renderHistory() {
   const list = $("history");
   const empty = $("history-empty");
@@ -293,13 +303,17 @@ function renderHistory() {
           <span class="badge ${item.status}">${item.status}</span>
         </div>
         <div class="history-stats">
+          <div><span class="label">Created</span><span class="value">${escapeHtml(historyCreatedLabel(item))}</span></div>
+          <div><span class="label">Length</span><span class="value">${escapeHtml(item.length_label || "—")}</span></div>
+          <div><span class="label">Resolution</span><span class="value">${escapeHtml(item.output_resolution_label || "—")}</span></div>
+          <div><span class="label">Bitrate</span><span class="value">${escapeHtml(item.output_bitrate_label || "—")}</span></div>
           <div><span class="label">Original</span><span class="value">${escapeHtml(item.input_size_label || formatBytes(item.input_size_bytes) || "—")}</span></div>
           <div><span class="label">Output</span><span class="value">${escapeHtml(item.output_size_label || formatBytes(item.output_size_bytes) || "0 B")}</span></div>
           <div><span class="label">Convert time</span><span class="value">${escapeHtml(item.elapsed_label || "—")}</span></div>
         </div>
         ${err}
         <div class="job-foot">
-          <span class="dim">${escapeHtml(item.finished_at ? item.finished_at.replace("T", " ").slice(0, 19) : "")}</span>
+          <span></span>
           <button type="button" class="btn ghost" data-history="${item.id}">Remove</button>
         </div>
       </li>`;
@@ -418,7 +432,414 @@ function parentPath(path) {
   return clean.slice(0, idx);
 }
 
+function encodedBasename(inputPath) {
+  const name = fileName(inputPath);
+  const idx = name.lastIndexOf(".");
+  const stem = idx > 0 ? name.slice(0, idx) : name;
+  return `${stem}_encoded.mp4`;
+}
+
+function refreshOutputFromInput(inputPath) {
+  if (!inputPath || !inputPath.startsWith("/")) return;
+  if (inputPath === state.outputTiedToInput && state.outputUserEdited) return;
+  const current = $("output-path").value.trim();
+  const folder = parentPath(current) || parentPath(inputPath);
+  if (!folder) return;
+  $("output-path").value = `${folder.replace(/\/$/, "")}/${encodedBasename(inputPath)}`;
+  state.outputTiedToInput = inputPath;
+  state.outputUserEdited = false;
+}
+
+function markOutputUserEdited() {
+  state.outputUserEdited = true;
+  state.outputTiedToInput = $("input-path").value.trim();
+}
+
+function evenFloor(value) {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const n = Math.floor(value + 1e-9);
+  return n - (n % 2);
+}
+
+function isWholePixel(value) {
+  if (!Number.isFinite(value)) return false;
+  return Math.abs(value - Math.round(value)) < 1e-6;
+}
+
+function sourceDimensions() {
+  if (state.probe && state.probe.width && state.probe.height) {
+    return { w: Number(state.probe.width), h: Number(state.probe.height) };
+  }
+  if (state.sourceSize && state.sourceSize.w && state.sourceSize.h) {
+    return { w: Number(state.sourceSize.w), h: Number(state.sourceSize.h) };
+  }
+  return null;
+}
+
+function aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
+  const ow = Number(origW);
+  const oh = Number(origH);
+  if (!ow || !oh) return null;
+  if (mode === "original" || !mode) return { w: ow, h: oh };
+  if (mode === "factor") {
+    const factor = Number(scaleFactor);
+    if (!Number.isFinite(factor) || factor <= 0) return null;
+    return { w: ow * factor, h: oh * factor };
+  }
+  if (mode === "pixels") {
+    if (maxWidth == null && maxHeight == null) return { w: ow, h: oh };
+    if (maxWidth != null && maxHeight != null) {
+      const boxW = Math.min(ow, Number(maxWidth));
+      const boxH = Math.min(oh, Number(maxHeight));
+      if (boxW / ow > boxH / oh) {
+        return { w: (ow * boxH) / oh, h: boxH };
+      }
+      return { w: boxW, h: (oh * boxW) / ow };
+    }
+    if (maxWidth != null) {
+      const outW = Math.min(ow, Number(maxWidth));
+      return { w: outW, h: (outW * oh) / ow };
+    }
+    const outH = Math.min(oh, Number(maxHeight));
+    return { w: (outH * ow) / oh, h: outH };
+  }
+  return null;
+}
+
+function scaledOutputSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
+  const exact = aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
+  if (!exact) return null;
+  if (mode === "pixels" && maxWidth != null && maxHeight == null) {
+    return { w: exact.w, h: evenFloor(exact.h) };
+  }
+  if (mode === "pixels" && maxHeight != null && maxWidth == null) {
+    return { w: evenFloor(exact.w), h: exact.h };
+  }
+  return { w: evenFloor(exact.w), h: evenFloor(exact.h) };
+}
+
+function needsScaleRoundingWarning(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
+  if (mode !== "pixels" && mode !== "factor") return false;
+  const exact = aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
+  if (!exact) return false;
+  if (!isWholePixel(exact.w) || !isWholePixel(exact.h)) return true;
+  const actual = scaledOutputSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
+  if (!actual || !actual.w || !actual.h) return false;
+  return actual.w !== Math.round(exact.w) || actual.h !== Math.round(exact.h);
+}
+
+function updateScaleWarning() {
+  const el = $("scale-warning");
+  if (!el) return;
+  const mode = selected("res_mode") || "original";
+  const src = sourceDimensions();
+  if (mode === "original" || !src) {
+    el.classList.add("hidden");
+    return;
+  }
+  let maxWidth = null;
+  let maxHeight = null;
+  let factor = null;
+  if (mode === "pixels") {
+    const w = $("max-width").value;
+    const h = $("max-height").value;
+    maxWidth = w ? Number(w) : null;
+    maxHeight = h ? Number(h) : null;
+    if (maxWidth == null && maxHeight == null) {
+      el.classList.add("hidden");
+      return;
+    }
+  }
+  if (mode === "factor") {
+    factor = Number($("scale-factor").value);
+    if (!Number.isFinite(factor)) {
+      el.classList.add("hidden");
+      return;
+    }
+  }
+  const warn = needsScaleRoundingWarning(src.w, src.h, mode, maxWidth, maxHeight, factor);
+  el.classList.toggle("hidden", !warn);
+}
+
+function formatDate(ts) {
+  if (ts == null || ts === "") return "—";
+  const date = new Date(Number(ts) * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function sortIndicator(key) {
+  if (state.browserSort.key !== key) return "";
+  return state.browserSort.dir === "asc" ? " ▲" : " ▼";
+}
+
+function compareEntries(a, b, key, dir) {
+  const factor = dir === "asc" ? 1 : -1;
+  const nameA = (a.name || "").replace(/\/$/, "").toLowerCase();
+  const nameB = (b.name || "").replace(/\/$/, "").toLowerCase();
+  if (key === "name") {
+    return nameA.localeCompare(nameB) * factor;
+  }
+  if (key === "resolution") {
+    const aMissing = a.width == null || a.height == null;
+    const bMissing = b.width == null || b.height == null;
+    if (aMissing && bMissing) return nameA.localeCompare(nameB);
+    if (aMissing) return 1;
+    if (bMissing) return -1;
+    const pixelsA = Number(a.width) * Number(a.height);
+    const pixelsB = Number(b.width) * Number(b.height);
+    if (pixelsA !== pixelsB) return (pixelsA < pixelsB ? -1 : 1) * factor;
+    if (a.width !== b.width) return (a.width < b.width ? -1 : 1) * factor;
+    if (a.height !== b.height) return (a.height < b.height ? -1 : 1) * factor;
+    return nameA.localeCompare(nameB);
+  }
+  const av = key === "bitrate" ? a.bit_rate : a[key];
+  const bv = key === "bitrate" ? b.bit_rate : b[key];
+  const aMissing = av == null;
+  const bMissing = bv == null;
+  if (aMissing && bMissing) return nameA.localeCompare(nameB);
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  if (av === bv) return nameA.localeCompare(nameB);
+  return (av < bv ? -1 : 1) * factor;
+}
+
+function sortedBrowserEntries(entries) {
+  const { key, dir } = state.browserSort;
+  const dirs = entries.filter((item) => item.type === "dir");
+  const files = entries.filter((item) => item.type !== "dir");
+  dirs.sort((a, b) => compareEntries(a, b, key, dir));
+  files.sort((a, b) => compareEntries(a, b, key, dir));
+  return dirs.concat(files);
+}
+
+function visibleProbeWindow(totalRows, firstVisible, lastVisible, overscan) {
+  if (totalRows <= 0) return { start: 0, end: 0 };
+  if (firstVisible < 0 || lastVisible < 0) {
+    return { start: 0, end: Math.min(totalRows, overscan) };
+  }
+  if (lastVisible < firstVisible) {
+    const swap = firstVisible;
+    firstVisible = lastVisible;
+    lastVisible = swap;
+  }
+  return {
+    start: Math.max(0, firstVisible - overscan),
+    end: Math.min(totalRows, lastVisible + 1 + overscan),
+  };
+}
+
+function listingVisibleIndexRange() {
+  const root = $("listing");
+  const rows = root.querySelectorAll("tbody tr.listing-row");
+  if (!rows.length) return { start: 0, end: 0 };
+  const rootRect = root.getBoundingClientRect();
+  let first = -1;
+  let last = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    const rect = rows[i].getBoundingClientRect();
+    if (rect.bottom > rootRect.top && rect.top < rootRect.bottom) {
+      if (first < 0) first = i;
+      last = i;
+    } else if (first >= 0) {
+      break;
+    }
+  }
+  return visibleProbeWindow(rows.length, first, last, DURATION_OVERSCAN);
+}
+
+function mediaNeedingDuration(start, end, limit) {
+  const rows = $("listing").querySelectorAll("tbody tr.listing-row");
+  const byPath = {};
+  state.browserEntries.forEach((entry) => {
+    byPath[entry.path] = entry;
+  });
+  const needed = [];
+  for (let i = start; i < end && i < rows.length && needed.length < limit; i += 1) {
+    const path = rows[i].dataset.entryPath;
+    const entry = byPath[path];
+    if (!entry || !entry.is_media) continue;
+    if (entry.durationProbed) continue;
+    if (state.durationInFlight.has(path)) continue;
+    needed.push(entry);
+  }
+  return needed;
+}
+
+function applyDurations(items) {
+  const byPath = {};
+  (items || []).forEach((item) => {
+    if (item && item.path) byPath[item.path] = item;
+  });
+  let changed = false;
+  for (const entry of state.browserEntries) {
+    const hit = byPath[entry.path];
+    if (!hit) continue;
+    entry.duration = hit.duration;
+    entry.duration_label = hit.duration_label || "—";
+    entry.width = hit.width;
+    entry.height = hit.height;
+    entry.resolution_label = hit.resolution_label || "—";
+    entry.bit_rate = hit.bit_rate;
+    entry.bitrate_label = hit.bitrate_label || "—";
+    entry.durationPending = false;
+    entry.durationProbed = true;
+    changed = true;
+  }
+  if (!changed) return;
+  if (["duration", "resolution", "bitrate"].includes(state.browserSort.key)) {
+    renderListing();
+    scheduleVisibleDurations();
+    return;
+  }
+  document.querySelectorAll("#listing .listing-row").forEach((row) => {
+    const hit = byPath[row.dataset.entryPath];
+    if (!hit) return;
+    const lengthCell = row.querySelector(".col-length");
+    if (lengthCell) lengthCell.textContent = hit.duration_label || "—";
+    const resCell = row.querySelector(".col-resolution");
+    if (resCell) resCell.textContent = hit.resolution_label || "—";
+    const rateCell = row.querySelector(".col-bitrate");
+    if (rateCell) rateCell.textContent = hit.bitrate_label || "—";
+  });
+}
+
+function scheduleVisibleDurations() {
+  clearTimeout(durationScrollTimer);
+  durationScrollTimer = setTimeout(() => {
+    fillVisibleDurations();
+  }, 80);
+}
+
+async function fillVisibleDurations() {
+  if (state.durationProbeBusy) {
+    state.durationNeedsRefresh = true;
+    return;
+  }
+  state.durationProbeBusy = true;
+  try {
+    do {
+      const requestId = state.durationRequestId;
+      state.durationNeedsRefresh = false;
+      const { start, end } = listingVisibleIndexRange();
+      const needed = mediaNeedingDuration(start, end, DURATION_BATCH_LIMIT);
+      if (!needed.length) continue;
+      needed.forEach((entry) => state.durationInFlight.add(entry.path));
+      try {
+        const data = await api("/api/browse/durations", {
+          method: "POST",
+          body: JSON.stringify({
+            files: needed.map((entry) => ({
+              path: entry.path,
+              size: entry.size,
+              mtime: entry.mtime,
+            })),
+          }),
+        });
+        if (requestId !== state.durationRequestId) {
+          state.durationNeedsRefresh = true;
+          continue;
+        }
+        applyDurations(data.items || []);
+      } catch {
+        if (requestId !== state.durationRequestId) {
+          state.durationNeedsRefresh = true;
+          continue;
+        }
+        applyDurations(
+          needed.map((entry) => ({
+            path: entry.path,
+            duration: null,
+            duration_label: "—",
+            width: null,
+            height: null,
+            resolution_label: "—",
+            bit_rate: null,
+            bitrate_label: "—",
+          }))
+        );
+      } finally {
+        needed.forEach((entry) => state.durationInFlight.delete(entry.path));
+      }
+    } while (state.durationNeedsRefresh);
+  } finally {
+    state.durationProbeBusy = false;
+  }
+}
+
+function mediaCell(entry, label) {
+  if (label) return label;
+  if (!entry.is_media) return "—";
+  return entry.durationPending ? "…" : "—";
+}
+
+function listingRow(entry) {
+  const kind = entry.type === "dir" ? "folder" : entry.is_video ? "video" : "file";
+  const size =
+    entry.type === "dir" || entry.size == null ? "—" : formatBytes(entry.size) || "—";
+  return `<tr class="listing-row" data-entry-path="${escapeHtml(entry.path)}" data-entry-type="${entry.type}">
+      <td class="col-name"><span class="dim">${kind}</span> ${escapeHtml(
+        (entry.name || "").replace(/\/$/, "")
+      )}</td>
+      <td class="col-date col-created">${escapeHtml(formatDate(entry.birthtime))}</td>
+      <td class="col-num">${escapeHtml(size)}</td>
+      <td class="col-num col-length">${escapeHtml(mediaCell(entry, entry.duration_label))}</td>
+      <td class="col-num col-resolution">${escapeHtml(mediaCell(entry, entry.resolution_label))}</td>
+      <td class="col-num col-bitrate">${escapeHtml(mediaCell(entry, entry.bitrate_label))}</td>
+    </tr>`;
+}
+
+function renderListing() {
+  const listing = $("listing");
+  const entries = state.browserEntries || [];
+  if (!entries.length && !state.browserParent) {
+    listing.innerHTML = `<div class="dim" style="padding:14px">Empty folder</div>`;
+    return;
+  }
+  const note = state.browserTruncated
+    ? `<div class="dim listing-note">Showing first ${entries.length} items. Paste a full path for a nested file.</div>`
+    : "";
+  const parentRow = state.browserParent
+    ? `<tr class="listing-row" data-entry-path="${escapeHtml(
+        state.browserParent
+      )}" data-entry-type="dir">
+        <td class="col-name"><span class="dim">folder</span> ..</td>
+        <td class="col-date col-created">—</td>
+        <td class="col-num">—</td>
+        <td class="col-num col-length">—</td>
+        <td class="col-num col-resolution">—</td>
+        <td class="col-num col-bitrate">—</td>
+      </tr>`
+    : "";
+  const rows = sortedBrowserEntries(entries).map(listingRow).join("");
+  listing.innerHTML = `${note}
+    <table class="listing-table">
+      <thead>
+        <tr>
+          <th><button type="button" data-sort="name">Name${sortIndicator("name")}</button></th>
+          <th class="col-created"><button type="button" data-sort="birthtime">Created${sortIndicator(
+            "birthtime"
+          )}</button></th>
+          <th><button type="button" data-sort="size">Size${sortIndicator("size")}</button></th>
+          <th><button type="button" data-sort="duration">Length${sortIndicator("duration")}</button></th>
+          <th><button type="button" data-sort="resolution">Resolution${sortIndicator(
+            "resolution"
+          )}</button></th>
+          <th><button type="button" data-sort="bitrate">Bitrate${sortIndicator("bitrate")}</button></th>
+        </tr>
+      </thead>
+      <tbody>${parentRow}${rows}</tbody>
+    </table>`;
+}
+
 async function loadListing(path) {
+  const requestId = ++state.durationRequestId;
   state.browserPath = path || "";
   $("modal-path").textContent = path || "Shortcuts";
   const listing = $("listing");
@@ -430,33 +851,25 @@ async function loadListing(path) {
       }`
     );
     renderShortcuts(data.shortcuts || []);
-    if (data.parent) {
-      data.entries.unshift({
-        name: "..",
-        path: data.parent,
-        type: "dir",
-        is_video: false,
-      });
-    }
-    if (!data.entries.length) {
-      listing.innerHTML = `<div class="dim" style="padding:14px">Empty folder</div>`;
-      return;
-    }
-    const note = data.truncated
-      ? `<div class="dim" style="padding:10px 14px">Showing first ${data.entries.length} items. Paste a full path for a nested file.</div>`
-      : "";
-    listing.innerHTML = note + data.entries
-      .map((entry) => {
-        const kind = entry.type === "dir" ? "folder" : entry.is_video ? "video" : "file";
-        const size = entry.size ? formatBytes(entry.size) : "";
-        return `<button type="button" data-entry-path="${escapeHtml(entry.path)}" data-entry-type="${entry.type}">
-          <span class="name"><span class="dim">${kind}</span> ${escapeHtml(entry.name.replace(/\/$/, ""))}</span>
-          <span class="dim">${size}</span>
-        </button>`;
-      })
-      .join("");
+    state.browserParent = data.parent || null;
+    state.browserTruncated = Boolean(data.truncated);
+    state.browserEntries = (data.entries || []).map((entry) => ({
+      ...entry,
+      durationPending: Boolean(entry.is_media),
+    }));
+    if (requestId !== state.durationRequestId) return;
+    state.durationInFlight = new Set();
+    renderListing();
+    fillVisibleDurations();
   } catch (err) {
     listing.innerHTML = `<div class="error" style="padding:14px">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function rememberSourceSize(path) {
+  const entry = (state.browserEntries || []).find((item) => item.path === path);
+  if (entry && entry.width && entry.height) {
+    state.sourceSize = { w: entry.width, h: entry.height };
   }
 }
 
@@ -467,6 +880,9 @@ function choosePath(path, isDir) {
       return;
     }
     $("input-path").value = path;
+    rememberSourceSize(path);
+    refreshOutputFromInput(path);
+    updateScaleWarning();
     closeModal();
     probeInput();
     return;
@@ -476,6 +892,7 @@ function choosePath(path, isDir) {
     return;
   }
   $("output-path").value = path;
+  markOutputUserEdited();
   closeModal();
   previewCommand();
 }
@@ -485,6 +902,7 @@ async function pickNative(kind) {
     if (kind === "input") {
       const data = await api("/api/pick-file", { method: "POST", body: "{}" });
       $("input-path").value = data.path;
+      refreshOutputFromInput(data.path);
       await probeInput();
     } else {
       const fallback = fileName($("output-path").value) || "video_encoded.mp4";
@@ -493,6 +911,7 @@ async function pickNative(kind) {
         body: JSON.stringify({ default_name: fallback }),
       });
       $("output-path").value = data.path;
+      markOutputUserEdited();
       await previewCommand();
     }
   } catch (err) {
@@ -504,7 +923,6 @@ async function pickNative(kind) {
 function bind() {
   document.querySelectorAll("input[name=codec]").forEach((el) =>
     el.addEventListener("change", () => {
-      fillProfiles();
       previewCommand();
     })
   );
@@ -520,9 +938,13 @@ function bind() {
       previewCommand();
     })
   );
-  ["profile", "max-width", "max-height", "scale-factor", "output-path"].forEach((id) => {
+  ["max-width", "max-height", "scale-factor", "output-path"].forEach((id) => {
     $(id).addEventListener("change", previewCommand);
   });
+  ["max-width", "max-height", "scale-factor"].forEach((id) => {
+    $(id).addEventListener("input", updateScaleWarning);
+  });
+  $("output-path").addEventListener("input", markOutputUserEdited);
   $("input-path").addEventListener("input", () => {
     clearTimeout(probeTimer);
     probeTimer = setTimeout(probeInput, 450);
@@ -543,10 +965,23 @@ function bind() {
     if (btn) loadListing(btn.dataset.jump);
   });
   document.querySelector("[data-shortcut]").addEventListener("click", () => loadListing(""));
+  $("listing").addEventListener("scroll", () => scheduleVisibleDurations(), { passive: true });
   $("listing").addEventListener("click", (event) => {
-    const btn = event.target.closest("[data-entry-path]");
-    if (!btn) return;
-    choosePath(btn.dataset.entryPath, btn.dataset.entryType === "dir");
+    const sortBtn = event.target.closest("[data-sort]");
+    if (sortBtn) {
+      const key = sortBtn.dataset.sort;
+      if (state.browserSort.key === key) {
+        state.browserSort.dir = state.browserSort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.browserSort = { key, dir: key === "name" ? "asc" : "desc" };
+      }
+      renderListing();
+      fillVisibleDurations();
+      return;
+    }
+    const row = event.target.closest("[data-entry-path]");
+    if (!row) return;
+    choosePath(row.dataset.entryPath, row.dataset.entryType === "dir");
   });
   $("use-folder").addEventListener("click", () => {
     const folder = state.browserPath;
@@ -557,6 +992,7 @@ function bind() {
     }
     const file = name.toLowerCase().endsWith(".mp4") ? name : `${name}.mp4`;
     $("output-path").value = `${folder.replace(/\/$/, "")}/${file}`;
+    markOutputUserEdited();
     closeModal();
     previewCommand();
   });
@@ -619,7 +1055,6 @@ function bind() {
 
 async function boot() {
   bind();
-  fillProfiles();
   updateResMode();
   updatePresetBlurb();
   try {

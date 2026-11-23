@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,28 @@ def test_list_dir_tmp(tmp_path, monkeypatch):
     assert "folder" in names
     assert "clip.mov" in names
     assert "notes.txt" not in names
+    clip = next(entry for entry in listing["entries"] if entry["name"] == "clip.mov")
+    folder = next(entry for entry in listing["entries"] if entry["type"] == "dir")
+    assert clip["size"] == 1
+    assert clip["is_media"] is True
+    assert clip["duration"] is None
+    assert isinstance(clip["mtime"], float) and clip["mtime"] > 0
+    assert "birthtime" in clip
+    assert folder["size"] is None
+    assert isinstance(folder["mtime"], float) and folder["mtime"] > 0
+    if sys.platform == "darwin":
+        assert clip["birthtime"] is not None and clip["birthtime"] > 0
+        assert folder["birthtime"] is not None and folder["birthtime"] > 0
+
+
+def test_list_dir_shortcuts_include_time_fields():
+    listing = list_dir("")
+    assert listing["entries"]
+    for entry in listing["entries"]:
+        assert "mtime" in entry
+        assert "birthtime" in entry
+        assert entry["mtime"] is None
+        assert entry["size"] is None
 
 
 def test_validate_output_appends_mp4(tmp_path, monkeypatch):

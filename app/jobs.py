@@ -15,7 +15,13 @@ from app.ffmpeg import (
     parse_progress_stream,
     probe,
 )
-from app.history import append_record, list_history, record_from_job, stat_size
+from app.history import (
+    append_record,
+    collect_history_media,
+    list_history,
+    record_from_job,
+    stat_size,
+)
 from app.models import JobCreate
 from app.paths import PathError, validate_input_file, validate_output_file
 
@@ -56,18 +62,42 @@ async def _broadcast(payload: dict[str, Any]) -> None:
         _subscribers.discard(queue)
 
 
-async def snapshot() -> dict[str, Any]:
-    async with _lock:
-        jobs = [_public(_jobs[jid]) for jid in _order if jid in _jobs]
-        paused = _queue_paused
-        current = _current_job_id
+def _snapshot_unlocked() -> dict[str, Any]:
+    jobs = [_public(_jobs[jid]) for jid in _order if jid in _jobs]
     return {
         "type": "snapshot",
         "jobs": jobs,
-        "paused": paused,
-        "current_job_id": current,
+        "paused": _queue_paused,
+        "current_job_id": _current_job_id,
         "history": list_history(),
     }
+
+
+async def snapshot() -> dict[str, Any]:
+    async with _lock:
+        return _snapshot_unlocked()
+
+
+async def _stop_process(proc: asyncio.subprocess.Process) -> None:
+    if proc.returncode is not None:
+        return
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=3)
+        return
+    except (asyncio.TimeoutError, ProcessLookupError):
+        pass
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=2)
+    except (asyncio.TimeoutError, ProcessLookupError):
+        pass
 
 
 def subscribe() -> asyncio.Queue:
@@ -169,16 +199,13 @@ async def remove_or_cancel(job_id: str) -> dict[str, Any]:
                 _order.remove(job_id)
             _jobs.pop(job_id, None)
             proc = None
-            await _broadcast(await snapshot())
-            return {"id": job_id, "removed": True}
 
-    if status == "running" and proc and proc.returncode is None:
-        try:
-            proc.terminate()
-        except ProcessLookupError:
-            pass
+    if status == "running" and proc is not None:
+        await _stop_process(proc)
     await _broadcast(await snapshot())
-    return _public(job)
+    if status == "running":
+        return _public(job)
+    return {"id": job_id, "removed": True}
 
 
 async def clear_finished() -> None:
@@ -214,6 +241,15 @@ async def _run_job(job: dict[str, Any]) -> None:
     _current_job_id = job["id"]
     await _broadcast(await snapshot())
 
+    if job["cancel_event"].is_set():
+        job["status"] = "cancelled"
+        job["error"] = "Cancelled"
+        job["finished_at"] = _now()
+        _current_job_id = None
+        _archive_terminal(job)
+        await _broadcast(await snapshot())
+        return
+
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -230,6 +266,8 @@ async def _run_job(job: dict[str, Any]) -> None:
         return
 
     _current_proc = proc
+    if job["cancel_event"].is_set():
+        await _stop_process(proc)
 
     async def read_stdout() -> None:
         assert proc.stdout is not None
@@ -351,11 +389,13 @@ def _archive_terminal(job: dict[str, Any]) -> None:
     t0 = job.get("_t0")
     if t0 is not None:
         elapsed = max(0.0, time.monotonic() - t0)
+    media = collect_history_media(job)
     record = record_from_job(
         job,
         input_size_bytes=job.get("input_size_bytes"),
         output_size_bytes=job.get("output_size_bytes"),
         elapsed=elapsed,
+        **media,
     )
     append_record(record)
     _drop_from_queue(job["id"])

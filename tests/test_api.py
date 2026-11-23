@@ -11,6 +11,8 @@ def test_index_and_status():
         assert "Vid Encoder" in home.text
         assert 'value="hevc" checked' in home.text
         assert 'value="speed" checked' in home.text
+        assert "Encoder profile" not in home.text
+        assert 'id="profile"' not in home.text
         assert "History" in home.text
         status = client.get("/api/status")
         assert status.status_code == 200
@@ -27,6 +29,26 @@ def test_index_and_status():
         assert jobs.status_code == 200
         assert "jobs" in jobs.json()
         assert "history" in jobs.json()
+
+
+def test_browse_durations_skips_non_media(tmp_path, monkeypatch):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("hello")
+    monkeypatch.setattr("app.paths.allowed_roots", lambda: [tmp_path])
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/browse/durations",
+            json={"files": [{"path": str(notes), "size": 5, "mtime": 1}]},
+        )
+        assert res.status_code == 200
+        item = res.json()["items"][0]
+        assert item["duration"] is None
+        assert item["duration_label"] == "—"
+        assert item["width"] is None
+        assert item["height"] is None
+        assert item["resolution_label"] == "—"
+        assert item["bit_rate"] is None
+        assert item["bitrate_label"] == "—"
 
 
 def test_browse_rejects_relative():

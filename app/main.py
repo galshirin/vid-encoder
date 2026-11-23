@@ -21,6 +21,7 @@ from app.ffmpeg import (
     probe,
     runtime_status,
 )
+from app.duration import probe_files
 from app.history import clear_history, delete_record, list_history
 from app.jobs import (
     clear_finished,
@@ -34,7 +35,7 @@ from app.jobs import (
     subscribe,
     unsubscribe,
 )
-from app.models import JobCreate, PathBody, PickSaveBody
+from app.models import DurationRequest, JobCreate, PathBody, PickSaveBody
 from app.net import access_token, listen_host, listen_port, public_urls
 from app.paths import (
     PathError,
@@ -151,6 +152,12 @@ async def browse(
         return list_dir(path, videos_only=videos_only)
     except PathError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/browse/durations")
+async def browse_durations(body: DurationRequest) -> dict[str, Any]:
+    items = await probe_files([item.model_dump() for item in body.files])
+    return {"items": items}
 
 
 @app.post("/api/pick-file")

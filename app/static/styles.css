@@ -143,7 +143,7 @@ h1 {
 
 .history-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin: 10px 0 8px;
 }
@@ -347,6 +347,12 @@ fieldset.seg {
   grid-column: 1 / -1;
 }
 
+.warn {
+  margin: 6px 0 0;
+  color: #e6c07b;
+  font-size: 12.5px;
+}
+
 .probe {
   padding: 8px 10px;
   border-radius: 8px;
@@ -505,7 +511,7 @@ fieldset.seg {
 }
 
 .modal-card {
-  width: min(720px, 100%);
+  width: min(1080px, 100%);
   max-height: min(80vh, 740px);
   overflow: hidden;
   display: flex;
@@ -553,28 +559,67 @@ fieldset.seg {
   min-height: 280px;
 }
 
-.listing button {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  color: var(--text);
-  border: 0;
-  border-bottom: 1px solid #22272c;
-  padding: 8px 14px;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font: inherit;
+.listing-note {
+  padding: 10px 14px;
 }
 
-.listing button:hover {
+.listing-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.listing-table th,
+.listing-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #22272c;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.listing-table th {
+  position: sticky;
+  top: 0;
+  background: #1a1f24;
+  z-index: 1;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.listing-table th button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.listing-table th button:hover {
+  color: var(--text);
+}
+
+.listing-row {
+  cursor: pointer;
+}
+
+.listing-row:hover {
   background: var(--bg-hover);
 }
 
-.listing .name {
-  display: flex;
-  gap: 8px;
+.listing-table .col-name {
+  width: 34%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.listing-table .col-num,
+.listing-table .col-date {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .dim {
@@ -597,7 +642,7 @@ fieldset.seg {
   .path-row,
   .res-extra,
   .history-stats {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .path-row {
