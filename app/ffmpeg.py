@@ -1,0 +1,484 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+H264_ENCODER = "h264_videotoolbox"
+HEVC_ENCODER = "hevc_videotoolbox"
+
+H264_PROFILES = ("baseline", "main", "high")
+HEVC_PROFILES = ("main", "main10")
+
+PRESETS: dict[str, dict[str, Any]] = {
+    "speed": {
+        "label": "Speed",
+        "q": 55,
+        "realtime": True,
+        "prio_speed": True,
+        "blurb": "Default. Faster encode, larger files. Uses -q:v 55 -realtime 1 -prio_speed 1.",
+    },
+    "balanced": {
+        "label": "Balanced",
+        "q": 65,
+        "realtime": False,
+        "prio_speed": False,
+        "blurb": "Uses -q:v 65 without realtime/speed hints.",
+    },
+    "quality": {
+        "label": "Quality",
+        "q": 80,
+        "realtime": False,
+        "prio_speed": False,
+        "blurb": "Slower, cleaner picture. Uses -q:v 80.",
+    },
+}
+
+DEFAULTS = {
+    "codec": "hevc",
+    "preset": "speed",
+    "h264_profile": "high",
+    "hevc_profile": "main",
+    "resolution_mode": "original",
+}
+
+EXTRA_BIN_DIRS = (
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/opt/ffmpeg/bin",
+    "/usr/local/opt/ffmpeg/bin",
+)
+
+
+class FFmpegError(RuntimeError):
+    pass
+
+
+def _which(name: str) -> Optional[str]:
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in EXTRA_BIN_DIRS:
+        candidate = Path(directory) / name
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def find_ffmpeg() -> Optional[str]:
+    return _which("ffmpeg")
+
+
+def find_ffprobe() -> Optional[str]:
+    return _which("ffprobe")
+
+
+def ffmpeg_version(ffmpeg_bin: str) -> str:
+    try:
+        result = subprocess.run(
+            [ffmpeg_bin, "-version"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise FFmpegError(f"Could not run ffmpeg: {exc}") from exc
+    line = (result.stdout or result.stderr or "").splitlines()
+    return line[0] if line else "ffmpeg (unknown version)"
+
+
+def list_videotoolbox_encoders(ffmpeg_bin: str) -> list[str]:
+    try:
+        result = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    found = []
+    for line in (result.stdout or "").splitlines():
+        if "h264_videotoolbox" in line:
+            found.append(H264_ENCODER)
+        if "hevc_videotoolbox" in line:
+            found.append(HEVC_ENCODER)
+    return found
+
+
+def runtime_status() -> dict[str, Any]:
+    ffmpeg_bin = find_ffmpeg()
+    ffprobe_bin = find_ffprobe()
+    encoders: list[str] = []
+    version = None
+    error = None
+    if not ffmpeg_bin or not ffprobe_bin:
+        error = (
+            "FFmpeg is not installed or not on PATH. "
+            "Install it with: brew install ffmpeg"
+        )
+    else:
+        try:
+            version = ffmpeg_version(ffmpeg_bin)
+            encoders = list_videotoolbox_encoders(ffmpeg_bin)
+            if H264_ENCODER not in encoders or HEVC_ENCODER not in encoders:
+                error = (
+                    "This ffmpeg build is missing VideoToolbox encoders "
+                    "(h264_videotoolbox / hevc_videotoolbox). "
+                    "Install a full macOS build with: brew install ffmpeg"
+                )
+        except FFmpegError as exc:
+            error = str(exc)
+    return {
+        "ffmpeg": {
+            "found": bool(ffmpeg_bin),
+            "path": ffmpeg_bin,
+            "version": version,
+            "encoders": encoders,
+        },
+        "ffprobe": {
+            "found": bool(ffprobe_bin),
+            "path": ffprobe_bin,
+        },
+        "error": error,
+        "defaults": DEFAULTS,
+        "presets": PRESETS,
+        "profiles": {"h264": list(H264_PROFILES), "hevc": list(HEVC_PROFILES)},
+    }
+
+
+def default_profile(codec: str, profile: Optional[str]) -> str:
+    if codec == "hevc":
+        allowed = HEVC_PROFILES
+        fallback = DEFAULTS["hevc_profile"]
+    else:
+        allowed = H264_PROFILES
+        fallback = DEFAULTS["h264_profile"]
+    if profile and profile in allowed:
+        return profile
+    return fallback
+
+
+def default_output_path(input_path: str, dest_dir: Optional[str] = None) -> str:
+    source = Path(input_path)
+    name = f"{source.stem}_encoded.mp4"
+    folder = Path(dest_dir) if dest_dir else source.parent
+    if folder.suffix.lower() == ".mp4" and not folder.is_dir():
+        folder = folder.parent
+    return str(folder / name)
+
+
+def resolve_output_path(input_path: str, output_path: str) -> Path:
+    out = Path(output_path).expanduser()
+    if out.exists() and out.is_dir():
+        return Path(default_output_path(input_path, str(out)))
+    if out.suffix.lower() != ".mp4":
+        out = out.with_suffix(".mp4")
+    return out
+
+
+def _aspect(width: int, height: int, reported: Optional[str]) -> str:
+    if reported and reported not in {"0:1", "N/A", "0/0"}:
+        return reported
+    if width <= 0 or height <= 0:
+        return "?"
+    g = math.gcd(width, height)
+    return f"{width // g}:{height // g}"
+
+
+def _fps(value: Optional[str]) -> Optional[str]:
+    if not value or value in {"0/0", "N/A"}:
+        return None
+    if "/" in value:
+        num, den = value.split("/", 1)
+        try:
+            n, d = float(num), float(den)
+            if d:
+                fps = n / d
+                return str(int(fps)) if fps.is_integer() else f"{fps:.3f}".rstrip("0").rstrip(".")
+        except ValueError:
+            return value
+    return value
+
+
+def probe(input_path: str, ffprobe_bin: Optional[str] = None) -> dict[str, Any]:
+    binary = ffprobe_bin or find_ffprobe()
+    if not binary:
+        raise FFmpegError("ffprobe is not installed. Install ffmpeg with: brew install ffmpeg")
+    path = Path(input_path)
+    if not path.is_file():
+        raise FFmpegError(f"Input file not found: {input_path}")
+    try:
+        result = subprocess.run(
+            [
+                binary,
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise FFmpegError("ffprobe timed out while reading the file") from exc
+    except OSError as exc:
+        raise FFmpegError(f"Could not run ffprobe: {exc}") from exc
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "ffprobe failed").strip()
+        raise FFmpegError(err)
+    try:
+        data = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise FFmpegError("ffprobe returned invalid JSON") from exc
+
+    streams = data.get("streams") or []
+    fmt = data.get("format") or {}
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not video:
+        raise FFmpegError("No video stream found in the input file")
+
+    width = int(video.get("width") or 0)
+    height = int(video.get("height") or 0)
+    duration = None
+    raw_duration = fmt.get("duration") or video.get("duration")
+    if raw_duration not in (None, "N/A"):
+        try:
+            duration = float(raw_duration)
+        except (TypeError, ValueError):
+            duration = None
+
+    size_bytes = None
+    try:
+        size_bytes = int(fmt.get("size") or path.stat().st_size)
+    except (TypeError, ValueError, OSError):
+        size_bytes = None
+
+    return {
+        "duration": duration,
+        "duration_label": format_duration(duration),
+        "width": width,
+        "height": height,
+        "aspect": _aspect(width, height, video.get("display_aspect_ratio")),
+        "video_codec": video.get("codec_name") or "unknown",
+        "fps": _fps(video.get("avg_frame_rate") or video.get("r_frame_rate")),
+        "has_audio": audio is not None,
+        "audio_codec": (audio or {}).get("codec_name"),
+        "audio_channels": (audio or {}).get("channels"),
+        "size_bytes": size_bytes,
+        "format_name": fmt.get("format_name"),
+    }
+
+
+def format_duration(seconds: Optional[float]) -> str:
+    if seconds is None or seconds < 0 or math.isnan(seconds):
+        return "unknown"
+    total = int(seconds)
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h:d}:{m:02d}:{s:02d}"
+    return f"{m:d}:{s:02d}"
+
+
+def scale_filter(
+    mode: str,
+    max_width: Optional[int] = None,
+    max_height: Optional[int] = None,
+    scale_factor: Optional[float] = None,
+) -> Optional[str]:
+    if mode == "original" or not mode:
+        return None
+    if mode == "factor":
+        if scale_factor is None:
+            raise FFmpegError("Scale factor is required")
+        factor = float(scale_factor)
+        if factor <= 0:
+            raise FFmpegError("Scale factor must be greater than 0")
+        text = f"{factor:.4f}".rstrip("0").rstrip(".")
+        return f"scale=iw*{text}:ih*{text}:force_divisible_by=2"
+    if mode == "pixels":
+        width = int(max_width) if max_width else None
+        height = int(max_height) if max_height else None
+        if width is None and height is None:
+            return None
+        if width and height:
+            return (
+                f"scale=w='min(iw,{width})':h='min(ih,{height})'"
+                ":force_original_aspect_ratio=decrease:force_divisible_by=2"
+            )
+        if width:
+            return f"scale='min(iw,{width})':-2"
+        return f"scale=-2:'min(ih,{height})'"
+    raise FFmpegError(f"Unknown resolution mode: {mode}")
+
+
+def build_ffmpeg_command(
+    *,
+    input_path: str,
+    output_path: str,
+    codec: str = "hevc",
+    profile: Optional[str] = None,
+    preset: str = "speed",
+    resolution_mode: str = "original",
+    max_width: Optional[int] = None,
+    max_height: Optional[int] = None,
+    scale_factor: Optional[float] = None,
+    ffmpeg_bin: Optional[str] = None,
+) -> list[str]:
+    binary = ffmpeg_bin or find_ffmpeg() or "ffmpeg"
+    if codec not in {"h264", "hevc"}:
+        raise FFmpegError("Codec must be h264 or hevc")
+    if preset not in PRESETS:
+        raise FFmpegError("Unknown encoder preset")
+
+    knobs = PRESETS[preset]
+    encoder = H264_ENCODER if codec == "h264" else HEVC_ENCODER
+    use_profile = default_profile(codec, profile)
+    vf = scale_filter(resolution_mode, max_width, max_height, scale_factor)
+
+    cmd: list[str] = [
+        binary,
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-i",
+        str(input_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-c:v",
+        encoder,
+        "-profile:v",
+        use_profile,
+        "-q:v",
+        str(knobs["q"]),
+        "-realtime",
+        "1" if knobs["realtime"] else "0",
+        "-prio_speed",
+        "1" if knobs["prio_speed"] else "0",
+    ]
+    if codec == "hevc":
+        cmd += ["-tag:v", "hvc1"]
+        if use_profile == "main10":
+            cmd += ["-pix_fmt", "p010le"]
+    if vf:
+        cmd += ["-vf", vf]
+    cmd += [
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        str(output_path),
+    ]
+    return cmd
+
+
+def command_display(cmd: list[str]) -> str:
+    parts = []
+    for item in cmd:
+        if any(ch.isspace() for ch in item) or item == "":
+            parts.append("'" + item.replace("'", "'\\''") + "'")
+        else:
+            parts.append(item)
+    return " ".join(parts)
+
+
+@dataclass
+class ProgressUpdate:
+    frame: Optional[int] = None
+    fps: Optional[float] = None
+    out_time_us: Optional[int] = None
+    out_time: Optional[str] = None
+    speed: Optional[str] = None
+    progress: Optional[str] = None
+    percent: Optional[float] = None
+    raw: Optional[dict[str, str]] = None
+
+
+def parse_progress_fields(
+    fields: dict[str, str],
+    duration_seconds: Optional[float] = None,
+) -> ProgressUpdate:
+    def as_int(key: str) -> Optional[int]:
+        raw = fields.get(key)
+        if raw in (None, "N/A"):
+            return None
+        try:
+            return int(float(raw))
+        except ValueError:
+            return None
+
+    def as_float(key: str) -> Optional[float]:
+        raw = fields.get(key)
+        if raw in (None, "N/A"):
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
+
+    out_time_us = as_int("out_time_us")
+    if out_time_us is not None and out_time_us < 0:
+        out_time_us = 0
+
+    percent = None
+    if out_time_us is not None and duration_seconds and duration_seconds > 0:
+        percent = (out_time_us / 1_000_000) / duration_seconds * 100.0
+        percent = max(0.0, min(100.0, percent))
+        if fields.get("progress") == "end":
+            percent = 100.0
+
+    speed = fields.get("speed")
+    if speed in {"N/A", ""}:
+        speed = None
+
+    out_time = fields.get("out_time")
+    if out_time in {"N/A", ""}:
+        out_time = None
+    elif out_time and out_time.startswith("-"):
+        out_time = "00:00:00"
+
+    return ProgressUpdate(
+        frame=as_int("frame"),
+        fps=as_float("fps"),
+        out_time_us=out_time_us,
+        out_time=out_time,
+        speed=speed,
+        progress=fields.get("progress"),
+        percent=percent,
+        raw=dict(fields),
+    )
+
+
+def parse_progress_stream(chunk: str) -> list[dict[str, str]]:
+    """Split ffmpeg -progress text into complete key/value blocks."""
+    blocks: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for raw_line in chunk.splitlines():
+        line = raw_line.strip()
+        if not line or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        current[key] = value
+        if key == "progress":
+            blocks.append(current)
+            current = {}
+    return blocks

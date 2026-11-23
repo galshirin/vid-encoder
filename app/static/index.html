@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vid Encoder</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">VT</span>
+          <div>
+            <h1>Vid Encoder</h1>
+            <p>Local VideoToolbox encode · MP4 · audio copy</p>
+          </div>
+        </div>
+        <div class="top-meta">
+          <div id="ffmpeg-pill" class="pill unknown">Checking ffmpeg…</div>
+          <a id="lan-url" class="lan-url hidden" href="#"></a>
+        </div>
+      </header>
+
+      <div id="banner" class="banner hidden" role="status"></div>
+
+      <main class="layout">
+        <section class="panel" aria-labelledby="add-heading">
+          <div class="panel-head">
+            <h2 id="add-heading">Add job</h2>
+            <span class="hint">On other computers use Browse or paste a path. Open… / Save… only work on this Mac.</span>
+          </div>
+
+          <form id="job-form" class="form" autocomplete="off">
+            <label class="field">
+              <span>Input video</span>
+              <div class="path-row">
+                <input
+                  id="input-path"
+                  name="input_path"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="/Users/… or /Volumes/Share/clip.mov"
+                />
+                <button type="button" class="btn ghost" data-browse="input">Browse</button>
+                <button type="button" class="btn ghost" data-pick="input">Open…</button>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>Output MP4</span>
+              <div class="path-row">
+                <input
+                  id="output-path"
+                  name="output_path"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="Same folder as input, name_encoded.mp4"
+                />
+                <button type="button" class="btn ghost" data-browse="output">Browse</button>
+                <button type="button" class="btn ghost" data-pick="output">Save…</button>
+              </div>
+            </label>
+
+            <div id="probe" class="probe hidden"></div>
+
+            <div class="grid-2">
+              <fieldset class="seg">
+                <legend>Video codec</legend>
+                <div class="seg-row" role="radiogroup" aria-label="Video codec">
+                  <label class="seg-opt">
+                    <input type="radio" name="codec" value="h264" />
+                    <span>H.264</span>
+                  </label>
+                  <label class="seg-opt">
+                    <input type="radio" name="codec" value="hevc" checked />
+                    <span>HEVC</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <label class="field">
+                <span>Encoder profile</span>
+                <select id="profile" name="profile"></select>
+              </label>
+            </div>
+
+            <fieldset class="seg">
+              <legend>Encoder preset</legend>
+              <div class="seg-row" id="preset-row" role="radiogroup" aria-label="Encoder preset">
+                <label class="seg-opt">
+                  <input type="radio" name="preset" value="speed" checked />
+                  <span>Speed</span>
+                </label>
+                <label class="seg-opt">
+                  <input type="radio" name="preset" value="balanced" />
+                  <span>Balanced</span>
+                </label>
+                <label class="seg-opt">
+                  <input type="radio" name="preset" value="quality" />
+                  <span>Quality</span>
+                </label>
+              </div>
+              <p id="preset-blurb" class="blurb"></p>
+            </fieldset>
+
+            <fieldset class="seg">
+              <legend>Output size</legend>
+              <div class="seg-row" role="radiogroup" aria-label="Output size">
+                <label class="seg-opt">
+                  <input type="radio" name="res_mode" value="original" checked />
+                  <span>Original</span>
+                </label>
+                <label class="seg-opt">
+                  <input type="radio" name="res_mode" value="pixels" />
+                  <span>Max pixels</span>
+                </label>
+                <label class="seg-opt">
+                  <input type="radio" name="res_mode" value="factor" />
+                  <span>Scale factor</span>
+                </label>
+              </div>
+              <div id="res-pixels" class="res-extra hidden">
+                <label>
+                  Max width
+                  <input id="max-width" type="number" min="2" step="2" placeholder="1920" />
+                </label>
+                <label>
+                  Max height
+                  <input id="max-height" type="number" min="2" step="2" placeholder="1080" />
+                </label>
+                <p class="blurb">Aspect ratio is kept. Smaller sources are not upscaled. Dimensions forced even.</p>
+              </div>
+              <div id="res-factor" class="res-extra hidden">
+                <label>
+                  Factor
+                  <input id="scale-factor" type="number" min="0.1" max="2" step="0.05" value="0.5" />
+                </label>
+                <p class="blurb">0.5 is half size. Width and height stay even for the codec.</p>
+              </div>
+            </fieldset>
+
+            <details class="cmd">
+              <summary>FFmpeg command preview</summary>
+              <pre id="cmd-preview">Pick an input to preview the command.</pre>
+            </details>
+
+            <div class="form-actions">
+              <p id="form-error" class="error hidden"></p>
+              <button id="queue-btn" type="submit" class="btn primary">Queue encode</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel" aria-labelledby="queue-heading">
+          <div class="panel-head">
+            <h2 id="queue-heading">Queue</h2>
+            <div class="queue-actions">
+              <button type="button" id="pause-btn" class="btn ghost">Pause</button>
+              <button type="button" id="clear-btn" class="btn ghost">Clear finished</button>
+            </div>
+          </div>
+          <ol id="queue" class="queue"></ol>
+          <p id="queue-empty" class="empty">No jobs in the queue. Finished encodes move to History.</p>
+        </section>
+      </main>
+
+      <section class="panel history-panel" aria-labelledby="history-heading">
+        <div class="panel-head">
+          <h2 id="history-heading">History</h2>
+          <div class="queue-actions">
+            <button type="button" id="clear-history-btn" class="btn ghost">Clear all</button>
+          </div>
+        </div>
+        <ol id="history" class="queue"></ol>
+        <p id="history-empty" class="empty">No conversions yet. Completed, failed, and cancelled jobs are stored here.</p>
+      </section>
+    </div>
+
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="modal-title">Browse</h2>
+          <button type="button" class="btn ghost" id="modal-close">Close</button>
+        </div>
+        <div class="crumbs">
+          <button type="button" class="link" data-shortcut="">Shortcuts</button>
+          <span id="modal-path" class="mono"></span>
+        </div>
+        <div class="shortcut-row" id="shortcut-row"></div>
+        <div id="listing" class="listing"></div>
+        <div id="save-bar" class="save-bar hidden">
+          <label>
+            File name
+            <input id="save-name" type="text" spellcheck="false" value="video_encoded.mp4" />
+          </label>
+          <button type="button" class="btn primary" id="use-folder">Use this folder</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

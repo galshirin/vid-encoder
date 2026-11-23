@@ -1,0 +1,114 @@
+from fastapi.testclient import TestClient
+
+from app.history import append_record, record_from_job
+from app.main import app
+
+
+def test_index_and_status():
+    with TestClient(app) as client:
+        home = client.get("/")
+        assert home.status_code == 200
+        assert "Vid Encoder" in home.text
+        assert 'value="hevc" checked' in home.text
+        assert 'value="speed" checked' in home.text
+        assert "History" in home.text
+        status = client.get("/api/status")
+        assert status.status_code == 200
+        data = status.json()
+        assert "ffmpeg" in data
+        assert "presets" in data
+        assert data["defaults"]["codec"] == "hevc"
+        assert data["defaults"]["preset"] == "speed"
+        assert data["bind"]["host"] == "0.0.0.0"
+        assert data["bind"]["port"] == 8080
+        assert data["urls"]["localhost"] == "http://127.0.0.1:8080"
+        assert data["auth_required"] is False
+        jobs = client.get("/api/jobs")
+        assert jobs.status_code == 200
+        assert "jobs" in jobs.json()
+        assert "history" in jobs.json()
+
+
+def test_browse_rejects_relative():
+    with TestClient(app) as client:
+        res = client.get("/api/browse", params={"path": "etc/passwd"})
+        assert res.status_code == 400
+
+
+def test_browse_shortcuts():
+    with TestClient(app) as client:
+        res = client.get("/api/browse")
+        assert res.status_code == 200
+        names = {item["name"] for item in res.json()["entries"]}
+        assert "Home" in names
+        assert any("Volumes" in name for name in names)
+
+
+def test_history_api_list_delete_and_clear():
+    append_record(
+        record_from_job(
+            {
+                "id": "keep-me",
+                "status": "done",
+                "input_path": "/tmp/a.mov",
+                "output_path": "/tmp/a_encoded.mp4",
+                "codec": "hevc",
+                "preset": "speed",
+                "profile": "main",
+                "resolution": {"mode": "original"},
+                "started_at": "2026-11-23T00:00:00+00:00",
+                "finished_at": "2026-11-23T00:01:00+00:00",
+                "error": None,
+            },
+            input_size_bytes=1000,
+            output_size_bytes=400,
+            elapsed=60,
+        )
+    )
+    append_record(
+        record_from_job(
+            {
+                "id": "drop-me",
+                "status": "failed",
+                "input_path": "/tmp/b.mov",
+                "output_path": "/tmp/b_encoded.mp4",
+                "codec": "h264",
+                "preset": "quality",
+                "profile": "high",
+                "resolution": {"mode": "factor", "scale_factor": 0.5},
+                "started_at": "2026-11-23T00:00:00+00:00",
+                "finished_at": "2026-11-23T00:00:05+00:00",
+                "error": "ffmpeg died",
+            },
+            input_size_bytes=2000,
+            elapsed=5,
+        )
+    )
+    with TestClient(app) as client:
+        listed = client.get("/api/history")
+        assert listed.status_code == 200
+        ids = [item["id"] for item in listed.json()["items"]]
+        assert ids[0] == "drop-me"
+        assert "keep-me" in ids
+        drop = listed.json()["items"][0]
+        assert drop["status"] == "failed"
+        assert drop["output_size_bytes"] == 0
+        assert drop["error"] == "ffmpeg died"
+        removed = client.delete("/api/history/drop-me")
+        assert removed.status_code == 200
+        leftover = client.get("/api/history").json()["items"]
+        assert [item["id"] for item in leftover] == ["keep-me"]
+        cleared = client.delete("/api/history")
+        assert cleared.status_code == 200
+        assert client.get("/api/history").json()["items"] == []
+
+
+def test_optional_token_blocks_without_secret(monkeypatch):
+    monkeypatch.setenv("VID_ENCODER_TOKEN", "secret")
+    with TestClient(app) as client:
+        denied = client.get("/api/status")
+        assert denied.status_code == 401
+        allowed = client.get("/api/status", headers={"X-Vid-Encoder-Token": "secret"})
+        assert allowed.status_code == 200
+        query = client.get("/api/status", params={"token": "secret"})
+        assert query.status_code == 200
