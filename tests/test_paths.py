@@ -11,20 +11,49 @@ from app.paths import (
     path_is_writable_dir,
     validate_output_file,
 )
+from app.platform.macos import MacOSPlatform
+from app.platform.windows import WindowsPlatform
 
 
 def test_normalize_requires_absolute():
     with pytest.raises(PathError):
         normalize_absolute("Movies/clip.mov")
     assert normalize_absolute("/Volumes/Share/a.mov") == Path("/Volumes/Share/a.mov")
-    assert str(normalize_absolute("~/clip.mov")).startswith("/")
+    expanded = str(normalize_absolute("~/clip.mov"))
+    assert Path(expanded).is_absolute()
 
 
-def test_allowed_paths_include_users_and_volumes():
+def test_allowed_paths_macos_style(monkeypatch):
+    monkeypatch.setattr("app.paths.get_platform", lambda: MacOSPlatform())
     assert is_allowed_path(Path("/Users/someone/Movies/a.mov"))
     assert is_allowed_path(Path("/Volumes/NAS/media"))
     assert not is_allowed_path(Path("/etc/passwd"))
     assert not is_allowed_path(Path("/System/Library"))
+
+
+def test_allowed_paths_windows_style(monkeypatch, tmp_path):
+    class FakeWindows(WindowsPlatform):
+        def allowed_roots(self):
+            return [tmp_path, Path("C:/")]
+
+        def shortcuts(self):
+            return [
+                {"name": "Home", "path": str(tmp_path)},
+                {"name": "Drive C:", "path": "C:/"},
+            ]
+
+    monkeypatch.setattr("app.paths.get_platform", lambda: FakeWindows())
+    assert is_allowed_path(tmp_path / "Videos" / "a.mov")
+    assert is_allowed_path(Path("C:/Users/me/clip.mov"))
+    assert not is_allowed_path(Path("D:/secret/file.mov"))
+
+
+def test_windows_normalize_drive_letter():
+    if sys.platform != "win32":
+        pytest.skip("Windows drive-letter absolute paths require win32 pathlib")
+    path = normalize_absolute(r"C:\Videos\clip.mov")
+    assert path.is_absolute()
+    assert str(path).lower().startswith("c:")
 
 
 def test_writable_check(tmp_path):
@@ -77,3 +106,17 @@ def test_validate_output_appends_mp4(tmp_path, monkeypatch):
     out = validate_output_file(str(dest / "result"), str(tmp_path / "in.mov"))
     assert out == dest / "result.mp4"
     assert out.parent == dest
+
+
+def test_macos_shortcuts():
+    items = MacOSPlatform().shortcuts()
+    names = {item["name"] for item in items}
+    assert "Home" in names
+    assert any("Volumes" in name for name in names)
+
+
+def test_windows_shortcuts_include_home():
+    # Exercise shortcuts() which calls _fixed_drives (empty off win32).
+    items = WindowsPlatform().shortcuts()
+    assert items[0]["name"] == "Home"
+    assert items[0]["path"]

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import uuid
 from pathlib import Path
 from typing import Iterable, Optional
+
+from app.platform.base import PickerError
+from app.platform.detect import get_platform
 
 AUDIO_EXTENSIONS = {
     ".mp3",
@@ -58,24 +60,24 @@ def home_dir() -> Path:
 
 
 def allowed_roots() -> list[Path]:
-    roots = [home_dir(), Path("/Users"), Path("/Volumes"), Path("/tmp"), Path("/private/tmp")]
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = str(root)
-        if key not in seen:
-            unique.append(root)
-            seen.add(key)
-    return unique
+    return get_platform().allowed_roots()
 
 
 def shortcuts() -> list[dict[str, str]]:
-    items = [
-        {"name": "Home", "path": str(home_dir())},
-        {"name": "Volumes (SMB & disks)", "path": "/Volumes"},
-        {"name": "Users", "path": "/Users"},
-    ]
-    return items
+    return get_platform().shortcuts()
+
+
+def _looks_absolute(text: str, parsed: Path) -> bool:
+    if parsed.is_absolute():
+        return True
+    stripped = text.strip()
+    # POSIX absolute (including when pathlib is Windows-flavored in tests/CI).
+    if stripped.startswith("/"):
+        return True
+    # Windows drive letter.
+    if len(stripped) >= 3 and stripped[1] == ":" and stripped[2] in "\\/":
+        return True
+    return False
 
 
 def normalize_absolute(path: str) -> Path:
@@ -83,9 +85,12 @@ def normalize_absolute(path: str) -> Path:
         raise PathError("Path is required")
     if "\x00" in path:
         raise PathError("Invalid path")
-    raw = Path(path.strip()).expanduser()
-    if not raw.is_absolute():
-        raise PathError("Path must be absolute (for example /Users/... or /Volumes/...)")
+    text = path.strip()
+    raw = Path(text).expanduser()
+    if not _looks_absolute(text, raw):
+        raise PathError(
+            "Path must be absolute (for example /Users/... , /Volumes/... , or C:\\...)"
+        )
     return raw
 
 
@@ -153,7 +158,10 @@ def entry_stat_fields(entry: os.DirEntry, *, is_file: bool) -> dict:
 
 def parent_or_none(path: Path) -> Optional[str]:
     parent = path.parent
-    if parent == path or str(parent) == "/":
+    if parent == path:
+        return None
+    # POSIX filesystem root
+    if str(parent) == "/":
         return None
     if is_allowed_path(parent):
         return str(parent)
@@ -295,47 +303,28 @@ def validate_output_file(path: str, input_path: Optional[str] = None) -> Path:
     return out
 
 
-def _osascript(script: str, timeout: int = 300) -> str:
-    try:
-        result = subprocess.run(
-            ["osascript"],
-            input=script,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise PathError("osascript is not available on this Mac") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise PathError("The file dialog timed out") from exc
-    if result.returncode != 0:
-        err = (result.stderr or result.stdout or "").strip()
-        if "User canceled" in err or "User cancelled" in err:
-            raise PathError("cancelled")
-        raise PathError(err or "File dialog failed")
-    value = (result.stdout or "").strip()
-    if not value:
-        raise PathError("File dialog returned no path")
-    return value
+def _wrap_picker(exc: BaseException) -> PathError:
+    if isinstance(exc, PickerError):
+        return PathError(str(exc))
+    return PathError(str(exc))
 
 
 def pick_open_file() -> str:
-    script = 'POSIX path of (choose file with prompt "Select a video to encode")'
-    return _osascript(script)
+    try:
+        return get_platform().pick_open_file()
+    except PickerError as exc:
+        raise _wrap_picker(exc) from exc
 
 
 def pick_save_file(default_name: str = "video_encoded.mp4") -> str:
-    safe = (default_name or "video_encoded.mp4").replace("\\", "\\\\").replace('"', '\\"')
-    script = (
-        'POSIX path of (choose file name with prompt "Save encoded MP4" '
-        f'default name "{safe}")'
-    )
-    return _osascript(script)
+    try:
+        return get_platform().pick_save_file(default_name)
+    except PickerError as exc:
+        raise _wrap_picker(exc) from exc
 
 
 def pick_folder() -> str:
-    script = 'POSIX path of (choose folder with prompt "Select an output folder")'
-    return _osascript(script)
-
-
+    try:
+        return get_platform().pick_folder()
+    except PickerError as exc:
+        raise _wrap_picker(exc) from exc

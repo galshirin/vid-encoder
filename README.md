@@ -1,17 +1,20 @@
 # Vid Encoder
 
-Local web app for hardware-accelerated video encoding on Apple silicon. It runs FFmpeg with **VideoToolbox** (`h264_videotoolbox` / `hevc_videotoolbox`), copies audio, writes MP4 with faststart, and keeps a one-at-a-time job queue.
+Local web app for hardware-accelerated video encoding on **macOS** (VideoToolbox) and **Windows** (NVIDIA NVENC). It runs FFmpeg, copies audio, writes MP4 with faststart, and keeps a one-at-a-time job queue. Software `libx264` / `libx265` are also offered when present (labeled as software / slower).
 
-The UI is bound to **0.0.0.0:8080**, so this Mac and other devices on the same LAN can use it. There is no HTTPS and no port forwarding.
+The UI is bound to **0.0.0.0:8080**, so this machine and other devices on the same LAN can use it. There is no HTTPS and no port forwarding.
 
 ## Requirements
 
-- macOS on Apple silicon (this project targets an M-series Mac)
-- Python 3.9+ (Xcode Command Line Tools `python3` is enough)
-- FFmpeg with VideoToolbox encoders (`h264_videotoolbox` / `hevc_videotoolbox`)
-- Homebrew is only needed if FFmpeg is not already installed
+- **macOS** (Apple silicon recommended) or **Windows** with an NVIDIA GPU for hardware encode
+- Python 3.9+
+- FFmpeg with the encoders you want to use:
+  - macOS: `h264_videotoolbox` / `hevc_videotoolbox` (plus optional `libx264` / `libx265`)
+  - Windows: `h264_nvenc` / `hevc_nvenc` (plus optional `libx264` / `libx265`)
 
-### Python 3
+Phase 1 does **not** include Intel QSV, AMD AMF, UNC/SMB path browsing on Windows, or an installer.
+
+### Python 3 (macOS)
 
 If `python3 --version` is missing, install Command Line Tools:
 
@@ -28,112 +31,124 @@ export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 
 `./run.sh` sets that automatically when CLT Python is present.
 
-### Homebrew (if you need it for FFmpeg)
+### Python 3 (Windows)
+
+Install [Python 3](https://www.python.org/downloads/) and ensure **Add python.exe to PATH** is checked. Then `python --version` should work in PowerShell.
+
+### FFmpeg (macOS)
+
+Homebrew (if needed):
 
 ```bash
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-
-On Apple silicon, put Homebrew on your PATH (add to `~/.zprofile` if it is not already there):
-
-```bash
 echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
 eval "$(/opt/homebrew/bin/brew shellenv)"
-```
-
-The app also looks for `ffmpeg` in `/opt/homebrew/bin` if it is not on `PATH`.
-
-### FFmpeg
-
-```bash
 brew install ffmpeg
-ffmpeg -hide_banner -encoders | grep videotoolbox
+ffmpeg -hide_banner -encoders | grep -E 'videotoolbox|libx264|libx265'
 ```
 
-You should see `h264_videotoolbox` and `hevc_videotoolbox`.
+The app also looks for `ffmpeg` under `/opt/homebrew/bin` if it is not on `PATH`.
+
+### FFmpeg (Windows)
+
+Example with winget:
+
+```powershell
+winget install Gyan.FFmpeg
+# Restart the terminal so PATH updates, then:
+ffmpeg -hide_banner -encoders | findstr /i "nvenc libx264 libx265"
+```
+
+Ensure `ffmpeg.exe` and `ffprobe.exe` are on `PATH`. Full builds (e.g. Gyan) usually include NVENC and libx264/libx265.
 
 ## Run
 
-From the project directory:
+### macOS / Linux shell
 
 ```bash
-cd ~/vid-encoder
+cd ~/vid-encoder   # or your clone path
 ./run.sh
 ```
 
-`./run.sh` creates `.venv` if needed, installs `requirements.txt` (`fastapi`, `uvicorn`, `pydantic`, …), and starts `python -m app`.
+### Windows (PowerShell)
+
+```powershell
+cd g:\dev\vid-encoder   # or your clone path
+.\run.ps1
+```
+
+Both scripts create `.venv` if needed, install `requirements.txt`, and start `python -m app`.
 
 Manual equivalent:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv          # Windows: python -m venv .venv
+source .venv/bin/activate      # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python -m app
 ```
 
-Then open [http://127.0.0.1:8080](http://127.0.0.1:8080) on this Mac. The header also shows a LAN URL such as `http://<mac-lan-ip>:8080` for other computers. Default bind is **0.0.0.0:8080**.
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080). The header also shows a LAN URL for other computers. Default bind is **0.0.0.0:8080**.
 
 ## Access from another computer
 
-1. Start the app on the Mac that has FFmpeg / VideoToolbox.
-2. On this Mac, copy the LAN URL from the UI (or `http://<mac-lan-ip>:8080`).
-3. On the other device, open that URL in a browser. Use **Browse** or paste `/Users/...` / `/Volumes/...` paths. Do **not** use **Open… / Save…** remotely — those native dialogs appear on the host Mac only.
-4. macOS may prompt to allow incoming connections for Python. Allow it (Firewall → allow `Python` / the app).
+1. Start the app on the machine that has FFmpeg / the GPU encoder.
+2. Copy the LAN URL from the UI (or `http://<lan-ip>:8080`).
+3. On the other device, open that URL. Use **Browse** or paste absolute paths. Do **not** use **Open… / Save…** remotely — those native dialogs appear on the host only.
+4. The host OS may prompt to allow incoming connections for Python.
 
 Optional shared token (off by default so localhost keeps working):
 
 ```bash
-export VID_ENCODER_TOKEN='your-secret'
+export VID_ENCODER_TOKEN='your-secret'   # PowerShell: $env:VID_ENCODER_TOKEN='your-secret'
 python -m app
 ```
 
-Clients then send `X-Vid-Encoder-Token` or open `http://<lan-ip>:8080/?token=your-secret`. If the variable is unset, the LAN is open.
+Clients then send `X-Vid-Encoder-Token` or open `http://<lan-ip>:8080/?token=your-secret`.
 
 Bind/port overrides: `VID_ENCODER_HOST` (default `0.0.0.0`), `VID_ENCODER_PORT` (default `8080`).
 
 ## Encode behavior
 
-| Setting | FFmpeg |
+| Setting | Behavior |
 | --- | --- |
 | Container | MP4 |
-| H.264 | `-c:v h264_videotoolbox` |
-| HEVC | `-c:v hevc_videotoolbox -tag:v hvc1` |
+| macOS hardware | `-c:v h264_videotoolbox` / `hevc_videotoolbox` (`-tag:v hvc1` for HEVC) |
+| Windows hardware | `-c:v h264_nvenc` / `hevc_nvenc` (`-tag:v hvc1` for HEVC) |
+| Software | `-c:v libx264` / `libx265` when present (UI label includes “software”) |
 | Audio | `-c:a copy` (never re-encoded) |
 | Faststart | `-movflags +faststart` |
 | Progress | `-progress pipe:1` |
 
-VideoToolbox has no x264-style preset. The UI maps **Speed / Balanced / Quality** onto the knobs FFmpeg actually exposes:
+The UI lists only encoders FFmpeg actually exposes. Quality presets (**Speed / Balanced / Quality**) keep the same labels; each backend maps them approximately:
 
-| Preset | Flags |
-| --- | --- |
-| Speed (default) | `-q:v 55 -realtime 1 -prio_speed 1` |
-| Balanced | `-q:v 65 -realtime 0 -prio_speed 0` |
-| Quality | `-q:v 80 -realtime 0 -prio_speed 0` |
+| Preset | VideoToolbox | NVENC (approx.) | Software (approx.) |
+| --- | --- | --- | --- |
+| Speed | `-q:v 55 -realtime 1 -prio_speed 1` | `-preset p1 -rc vbr -cq 28` | `-preset veryfast -crf 28` |
+| Balanced | `-q:v 65` | `-preset p4 -rc vbr -cq 23` | `-preset medium -crf 23` |
+| Quality | `-q:v 80` | `-preset p7 -rc vbr -cq 18` | `-preset slow -crf 18` |
 
-Default codec is **HEVC**. Default preset is **Speed**.
+VideoToolbox-only flags (`-realtime` / `-prio_speed`) are **not** sent to NVENC or software.
 
-`-q:v` is VideoToolbox constant quality on Apple silicon (0–100, higher is better). Bitrate and CRF controls are not shown.
+Default codec preference: hardware H.265 when available, then hardware H.264, then software H.265 / H.264. Default preset is **Speed**.
 
 Resolution:
 
 - **Original** — no scale filter
-- **Max pixels** — `scale=w='min(iw,W)':h='min(ih,H)':force_original_aspect_ratio=decrease:force_divisible_by=2` (no upscale)
+- **Max pixels** — aspect-preserving scale, no upscale, even dimensions
 - **Scale factor** — `scale=iw*F:ih*F:force_divisible_by=2`
 
-Software `libx264` is never used as a fallback (`-allow_sw` is left off).
+## Choosing files
 
-## Choosing files (local + SMB)
+Browsers cannot give a local Python server a real filesystem path from `<input type="file">`. This app uses:
 
-Browsers cannot give a local Python server a real filesystem path from `<input type="file">`. This app uses three methods that do work on macOS:
+1. **Paste an absolute path** (`/Users/...`, `/Volumes/...`, or `C:\Videos\...`)
+2. **Browse** — in-app listing of allowed roots (Home + `/Volumes` on Mac; Home + fixed drives on Windows)
+3. **Open… / Save…** — native dialogs on the host (`osascript` on macOS, tkinter on Windows)
 
-1. **Paste an absolute path** (`/Users/...` or `/Volumes/Share/...`)
-2. **Browse** — in-app directory listing of Home, `/Users`, and `/Volumes`
-3. **Open… / Save…** — native macOS dialogs via `osascript` (`choose file` / `choose file name`). These run on the **host Mac** only. Remote browsers should use Browse or paste a path.
+Windows Phase 1 does **not** browse UNC paths (`\\server\share`). Mount a drive letter or paste a local path.
 
-SMB works when the share is already mounted in Finder. Mounted shares appear under `/Volumes`. Unmounted `smb://` URLs are not mounted for you, and this app does not store credentials.
-
-Output folders are write-tested (a tiny temp file is created and deleted) before a job starts. Default output name is `{original}_encoded.mp4` in the source folder.
+Output folders are write-tested before a job starts. Default output name is `{original}_encoded.mp4` in the source folder.
 
 ## History
 
@@ -142,16 +157,17 @@ Finished jobs (success, failed, cancelled) are stored in `~/.vid-encoder/history
 ## Tests
 
 ```bash
-source .venv/bin/activate
+source .venv/bin/activate      # Windows: .\.venv\Scripts\Activate.ps1
 pytest
 ```
 
-Tests cover command construction and progress parsing. They do not download sample video.
+Tests cover command construction per backend, codec probing (mocked), and path rules. They do not require a real GPU or sample video.
 
 ## Limitations
 
 - The live queue lives in memory; restarting the server drops pending/running jobs. Conversion history is stored on disk.
 - Audio is remuxed as-is. Codecs that MP4 cannot hold (for example FLAC or some PCM) will fail the job.
-- HEVC playback in QuickTime/Safari needs the `hvc1` tag, which is always set.
-- Native file dialogs only appear on the Mac running the server (`osascript`). Remote clients must Browse or paste paths.
+- HEVC playback in QuickTime/Safari needs the `hvc1` tag, which is always set for HEVC outputs.
+- Native file dialogs only appear on the machine running the server. Remote clients must Browse or paste paths.
 - Binding to `0.0.0.0` exposes the UI on your LAN. Anyone on that network can queue encodes unless `VID_ENCODER_TOKEN` is set.
+- Phase 2 candidates: Intel QSV, AMD AMF, Windows UNC browsing, packaging/installer, CI matrix.

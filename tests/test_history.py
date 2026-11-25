@@ -15,12 +15,15 @@ from app.ffmpeg import DEFAULTS, HEVC_ENCODER, PRESETS, build_ffmpeg_command
 
 
 def test_server_defaults_are_hevc_speed():
-    assert DEFAULTS["codec"] == "hevc"
+    assert DEFAULTS["codec"] == "hevc_videotoolbox"
     assert DEFAULTS["preset"] == "speed"
     cmd = build_ffmpeg_command(
         input_path="/tmp/in.mov",
         output_path="/tmp/out.mp4",
+        codec="hevc_videotoolbox",
         ffmpeg_bin="ffmpeg",
+        available_encoders={"hevc_videotoolbox"},
+        platform_name="macos",
     )
     assert cmd[cmd.index("-c:v") + 1] == HEVC_ENCODER
     assert cmd[cmd.index("-q:v") + 1] == str(PRESETS["speed"]["q"])
@@ -29,6 +32,7 @@ def test_server_defaults_are_hevc_speed():
 
 def test_jobcreate_defaults_hevc_speed():
     body = JobCreate(input_path="/tmp/in.mov", output_path="/tmp/out.mp4")
+    # Legacy default alias; runtime status picks a concrete CodecChoice.id.
     assert body.codec == "hevc"
     assert body.preset == "speed"
 

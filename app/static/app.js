@@ -101,13 +101,35 @@ function updateResMode() {
   updateScaleWarning();
 }
 
+function selectedCodecChoice() {
+  const id = selected("codec");
+  const codecs = (state.status && state.status.codecs) || [];
+  return codecs.find((item) => item.id === id) || null;
+}
+
+function updateCodecDisclaimer() {
+  const el = $("codec-disclaimer");
+  if (!el) return;
+  const choice = selectedCodecChoice();
+  const text = (choice && choice.disclaimer) || "";
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
 function updatePresetBlurb() {
   const defaults = (state.status && state.status.defaults) || {};
   const preset = selected("preset") || defaults.preset || "speed";
+  const choice = selectedCodecChoice();
+  const family = choice && choice.family;
+  const familyPresets =
+    state.status && state.status.presets_by_family && family
+      ? state.status.presets_by_family[family]
+      : null;
   const info =
-    state.status && state.status.presets && state.status.presets[preset]
+    (familyPresets && familyPresets[preset] && familyPresets[preset].blurb) ||
+    (state.status && state.status.presets && state.status.presets[preset]
       ? state.status.presets[preset].blurb
-      : "";
+      : "");
   $("preset-blurb").textContent = info;
 }
 
@@ -132,6 +154,23 @@ function jobPayload() {
   };
 }
 
+function isAbsolutePath(path) {
+  if (!path) return false;
+  if (path.startsWith("/")) return true;
+  return /^[A-Za-z]:[\\/]/.test(path);
+}
+
+function pathSep(path) {
+  if (path && (path.includes("\\") || /^[A-Za-z]:/.test(path))) return "\\";
+  return "/";
+}
+
+function joinPath(folder, name) {
+  if (!folder) return name;
+  const sep = pathSep(folder);
+  return `${folder.replace(/[\\/]+$/, "")}${sep}${name}`;
+}
+
 function formatBytes(n) {
   if (n == null || n === "") return "";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -145,13 +184,43 @@ function formatBytes(n) {
   return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+function renderCodecChoices(codecs, defaultId) {
+  const row = $("codec-row");
+  if (!row) return;
+  const list = codecs && codecs.length ? codecs : [];
+  if (!list.length) {
+    row.innerHTML = `<span class="dim">No encoders available</span>`;
+    updateCodecDisclaimer();
+    return;
+  }
+  const preferred = defaultId && list.some((c) => c.id === defaultId) ? defaultId : list[0].id;
+  row.innerHTML = list
+    .map((choice) => {
+      const checked = choice.id === preferred ? " checked" : "";
+      const soft = choice.hardware ? "" : " soft";
+      return `<label class="seg-opt${soft}">
+        <input type="radio" name="codec" value="${escapeHtml(choice.id)}"${checked} />
+        <span>${escapeHtml(choice.label)}</span>
+      </label>`;
+    })
+    .join("");
+  row.querySelectorAll('input[name="codec"]').forEach((el) =>
+    el.addEventListener("change", () => {
+      updateCodecDisclaimer();
+      updatePresetBlurb();
+      previewCommand();
+    })
+  );
+  updateCodecDisclaimer();
+}
+
 function applyFormDefaults() {
   const defaults = (state.status && state.status.defaults) || { codec: "hevc", preset: "speed" };
-  const codec = document.querySelector(`input[name="codec"][value="${defaults.codec || "hevc"}"]`);
-  if (codec) codec.checked = true;
+  renderCodecChoices((state.status && state.status.codecs) || [], defaults.codec);
   const preset = document.querySelector(`input[name="preset"][value="${defaults.preset || "speed"}"]`);
   if (preset) preset.checked = true;
   updatePresetBlurb();
+  updateCodecDisclaimer();
 }
 
 function renderProbe(info) {
@@ -177,7 +246,7 @@ function renderProbe(info) {
 let probeTimer = null;
 async function probeInput() {
   const path = $("input-path").value.trim();
-  if (!path.startsWith("/")) {
+  if (!isAbsolutePath(path)) {
     state.probe = null;
     state.sourceSize = null;
     renderProbe(null);
@@ -224,14 +293,31 @@ async function previewCommand() {
 async function loadStatus() {
   const data = await api("/api/status");
   state.status = data;
-  if (data.error) {
-    pill.textContent = "ffmpeg missing";
+  const brand = $("brand-sub");
+  if (brand) {
+    const backend = data.backend_label || "local";
+    brand.textContent = `${backend} encode · MP4 · audio copy`;
+  }
+  const hint = $("host-hint");
+  if (hint) {
+    const host =
+      data.platform === "windows"
+        ? "this Windows PC"
+        : data.platform === "macos"
+          ? "this Mac"
+          : "the host machine";
+    hint.textContent = `On other computers use Browse or paste a path. Open… / Save… only work on ${host}.`;
+  }
+  const hasCodecs = Array.isArray(data.codecs) && data.codecs.length > 0;
+  if (data.error || !hasCodecs) {
+    pill.textContent = data.ffmpeg && data.ffmpeg.found ? "no encoders" : "ffmpeg missing";
     pill.className = "pill bad";
-    setBanner(data.error, true);
+    setBanner(data.error || "No usable encoders found.", true);
     $("queue-btn").disabled = true;
   } else {
     const ver = (data.ffmpeg && data.ffmpeg.version) || "ffmpeg ready";
-    pill.textContent = ver.replace(/^ffmpeg version /i, "ffmpeg ");
+    const backend = data.backend_label ? ` · ${data.backend_label}` : "";
+    pill.textContent = ver.replace(/^ffmpeg version /i, "ffmpeg ") + backend;
     pill.className = "pill ok";
     setBanner("", false);
     $("queue-btn").disabled = false;
@@ -260,7 +346,9 @@ function renderShortcuts(items) {
 }
 
 function fileName(path) {
-  const parts = path.replace(/\/+$/, "").split("/");
+  const parts = String(path || "")
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/);
   return parts[parts.length - 1] || path;
 }
 
@@ -298,7 +386,7 @@ function renderHistory() {
         <div class="job-top">
           <div>
             <div class="job-title">${escapeHtml(item.input_name || fileName(item.input_path))} → ${escapeHtml(item.output_name || fileName(item.output_path) || "—")}</div>
-            <div class="job-meta">${escapeHtml((item.codec || "").toUpperCase())} · ${escapeHtml(item.preset || "")} · ${escapeHtml(resolutionLabel(item.resolution))}</div>
+            <div class="job-meta">${escapeHtml(item.codec_label || item.codec || "")} · ${escapeHtml(item.preset || "")} · ${escapeHtml(resolutionLabel(item.resolution))}</div>
           </div>
           <span class="badge ${item.status}">${item.status}</span>
         </div>
@@ -347,7 +435,7 @@ function renderQueue() {
         <div class="job-top">
           <div>
             <div class="job-title">${escapeHtml(fileName(job.input_path))} → ${escapeHtml(fileName(job.output_path))}</div>
-            <div class="job-meta">${escapeHtml(job.codec.toUpperCase())} · ${escapeHtml(job.profile)} · ${escapeHtml(job.preset)}${pos}</div>
+            <div class="job-meta">${escapeHtml(job.codec_label || job.codec || "")} · ${escapeHtml(job.profile || "")} · ${escapeHtml(job.preset)}${pos}</div>
           </div>
           <span class="badge ${job.status}">${job.status}</span>
         </div>
@@ -426,10 +514,12 @@ function closeModal() {
 
 function parentPath(path) {
   if (!path) return "";
-  const clean = path.replace(/\/+$/, "");
-  const idx = clean.lastIndexOf("/");
-  if (idx <= 0) return "";
-  return clean.slice(0, idx);
+  const clean = String(path).replace(/[\\/]+$/, "");
+  const match = clean.match(/^(.*?)[\\/][^\\/]+$/);
+  if (!match) return "";
+  const parent = match[1];
+  if (/^[A-Za-z]:$/.test(parent)) return `${parent}\\`;
+  return parent;
 }
 
 function encodedBasename(inputPath) {
@@ -440,12 +530,12 @@ function encodedBasename(inputPath) {
 }
 
 function refreshOutputFromInput(inputPath) {
-  if (!inputPath || !inputPath.startsWith("/")) return;
+  if (!inputPath || !isAbsolutePath(inputPath)) return;
   if (inputPath === state.outputTiedToInput && state.outputUserEdited) return;
   const current = $("output-path").value.trim();
   const folder = parentPath(current) || parentPath(inputPath);
   if (!folder) return;
-  $("output-path").value = `${folder.replace(/\/$/, "")}/${encodedBasename(inputPath)}`;
+  $("output-path").value = joinPath(folder, encodedBasename(inputPath));
   state.outputTiedToInput = inputPath;
   state.outputUserEdited = false;
 }
@@ -921,11 +1011,6 @@ async function pickNative(kind) {
 }
 
 function bind() {
-  document.querySelectorAll("input[name=codec]").forEach((el) =>
-    el.addEventListener("change", () => {
-      previewCommand();
-    })
-  );
   document.querySelectorAll("input[name=preset]").forEach((el) =>
     el.addEventListener("change", () => {
       updatePresetBlurb();
@@ -991,7 +1076,7 @@ function bind() {
       return;
     }
     const file = name.toLowerCase().endsWith(".mp4") ? name : `${name}.mp4`;
-    $("output-path").value = `${folder.replace(/\/$/, "")}/${file}`;
+    $("output-path").value = joinPath(folder, file);
     markOutputUserEdited();
     closeModal();
     previewCommand();

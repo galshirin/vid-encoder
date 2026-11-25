@@ -9,12 +9,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-H264_ENCODER = "h264_videotoolbox"
-HEVC_ENCODER = "hevc_videotoolbox"
+from app.encoders.probe import (
+    available_codec_choices,
+    backend_for_family,
+    default_choice_id,
+    default_profile,
+    family_banner_label,
+    get_encoder_names,
+    resolve_choice,
+)
+from app.encoders.quality import UI_PRESETS, ui_presets_for_family
+from app.platform.detect import get_platform
 
-H264_PROFILES = ("baseline", "main", "high")
-HEVC_PROFILES = ("main", "main10")
+# Re-exports used by tests / callers that still import encoder names.
+from app.encoders.videotoolbox import (  # noqa: F401
+    H264_ENCODER,
+    HEVC_ENCODER,
+    H264_PROFILES,
+    HEVC_PROFILES,
+)
 
+# Backward-compatible PRESETS shape for VideoToolbox-focused tests.
 PRESETS: dict[str, dict[str, Any]] = {
     "speed": {
         "label": "Speed",
@@ -40,19 +55,12 @@ PRESETS: dict[str, dict[str, Any]] = {
 }
 
 DEFAULTS = {
-    "codec": "hevc",
+    "codec": "hevc_videotoolbox",
     "preset": "speed",
     "h264_profile": "high",
     "hevc_profile": "main",
     "resolution_mode": "original",
 }
-
-EXTRA_BIN_DIRS = (
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "/opt/homebrew/opt/ffmpeg/bin",
-    "/usr/local/opt/ffmpeg/bin",
-)
 
 
 class FFmpegError(RuntimeError):
@@ -63,10 +71,18 @@ def _which(name: str) -> Optional[str]:
     found = shutil.which(name)
     if found:
         return found
-    for directory in EXTRA_BIN_DIRS:
-        candidate = Path(directory) / name
-        if os.access(candidate, os.X_OK):
-            return str(candidate)
+    # Windows: also try name.exe via which (shutil.which already does on win32).
+    for directory in get_platform().ffmpeg_extra_bin_dirs():
+        for candidate_name in (name, f"{name}.exe"):
+            candidate = Path(directory) / candidate_name
+            try:
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
+            except OSError:
+                continue
+            # On Windows, X_OK is often true for existing files; also accept is_file.
+            if candidate.is_file():
+                return str(candidate)
     return None
 
 
@@ -94,49 +110,62 @@ def ffmpeg_version(ffmpeg_bin: str) -> str:
 
 
 def list_videotoolbox_encoders(ffmpeg_bin: str) -> list[str]:
-    try:
-        result = subprocess.run(
-            [ffmpeg_bin, "-hide_banner", "-encoders"],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    """Legacy helper: VideoToolbox encoders present in this ffmpeg build."""
+    names = get_encoder_names(ffmpeg_bin)
     found = []
-    for line in (result.stdout or "").splitlines():
-        if "h264_videotoolbox" in line:
-            found.append(H264_ENCODER)
-        if "hevc_videotoolbox" in line:
-            found.append(HEVC_ENCODER)
+    if H264_ENCODER in names:
+        found.append(H264_ENCODER)
+    if HEVC_ENCODER in names:
+        found.append(HEVC_ENCODER)
     return found
 
 
 def runtime_status() -> dict[str, Any]:
+    platform = get_platform()
     ffmpeg_bin = find_ffmpeg()
     ffprobe_bin = find_ffprobe()
     encoders: list[str] = []
+    choices = []
     version = None
     error = None
+    backend_label = None
+
     if not ffmpeg_bin or not ffprobe_bin:
-        error = (
-            "FFmpeg is not installed or not on PATH. "
-            "Install it with: brew install ffmpeg"
-        )
+        error = platform.ffmpeg_install_hint()
     else:
         try:
             version = ffmpeg_version(ffmpeg_bin)
-            encoders = list_videotoolbox_encoders(ffmpeg_bin)
-            if H264_ENCODER not in encoders or HEVC_ENCODER not in encoders:
+            encoders = sorted(get_encoder_names(ffmpeg_bin))
+            choices = available_codec_choices(ffmpeg_bin, platform_name=platform.name)
+            backend_label = family_banner_label(choices)
+            if not choices:
                 error = (
-                    "This ffmpeg build is missing VideoToolbox encoders "
-                    "(h264_videotoolbox / hevc_videotoolbox). "
-                    "Install a full macOS build with: brew install ffmpeg"
+                    f"No usable encoders found in this ffmpeg build "
+                    f"(need hardware and/or libx264/libx265). {platform.ffmpeg_install_hint()}"
                 )
         except FFmpegError as exc:
             error = str(exc)
+
+    default_id = default_choice_id(choices) or DEFAULTS["codec"]
+    default_family = "videotoolbox"
+    for choice in choices:
+        if choice.id == default_id:
+            default_family = choice.family
+            break
+
+    presets = ui_presets_for_family(default_family)
+    # Keep q/realtime keys in status for older clients when VideoToolbox is default.
+    if default_family == "videotoolbox":
+        for key, legacy in PRESETS.items():
+            if key in presets:
+                presets[key] = {**presets[key], **{k: legacy[k] for k in ("q", "realtime", "prio_speed")}}
+
+    families = sorted({c.family for c in choices}) or [default_family]
+    presets_by_family = {family: ui_presets_for_family(family) for family in families}
+
     return {
+        "platform": platform.name,
+        "backend_label": backend_label,
         "ffmpeg": {
             "found": bool(ffmpeg_bin),
             "path": ffmpeg_bin,
@@ -148,22 +177,16 @@ def runtime_status() -> dict[str, Any]:
             "path": ffprobe_bin,
         },
         "error": error,
-        "defaults": DEFAULTS,
-        "presets": PRESETS,
+        "codecs": [c.to_dict() for c in choices],
+        "defaults": {
+            **DEFAULTS,
+            "codec": default_id,
+        },
+        "presets": presets,
+        "presets_by_family": presets_by_family,
+        "ui_presets": UI_PRESETS,
         "profiles": {"h264": list(H264_PROFILES), "hevc": list(HEVC_PROFILES)},
     }
-
-
-def default_profile(codec: str, profile: Optional[str]) -> str:
-    if codec == "hevc":
-        allowed = HEVC_PROFILES
-        fallback = DEFAULTS["hevc_profile"]
-    else:
-        allowed = H264_PROFILES
-        fallback = DEFAULTS["h264_profile"]
-    if profile and profile in allowed:
-        return profile
-    return fallback
 
 
 def default_output_path(input_path: str, dest_dir: Optional[str] = None) -> str:
@@ -338,7 +361,7 @@ def _fps(value: Optional[str]) -> Optional[str]:
 def probe(input_path: str, ffprobe_bin: Optional[str] = None) -> dict[str, Any]:
     binary = ffprobe_bin or find_ffprobe()
     if not binary:
-        raise FFmpegError("ffprobe is not installed. Install ffmpeg with: brew install ffmpeg")
+        raise FFmpegError(get_platform().ffmpeg_install_hint())
     path = Path(input_path)
     if not path.is_file():
         raise FFmpegError(f"Input file not found: {input_path}")
@@ -465,16 +488,32 @@ def build_ffmpeg_command(
     max_height: Optional[int] = None,
     scale_factor: Optional[float] = None,
     ffmpeg_bin: Optional[str] = None,
+    available_encoders: Optional[set[str]] = None,
+    platform_name: Optional[str] = None,
 ) -> list[str]:
     binary = ffmpeg_bin or find_ffmpeg() or "ffmpeg"
-    if codec not in {"h264", "hevc"}:
-        raise FFmpegError("Codec must be h264 or hevc")
-    if preset not in PRESETS:
+    if preset not in UI_PRESETS:
         raise FFmpegError("Unknown encoder preset")
 
-    knobs = PRESETS[preset]
-    encoder = H264_ENCODER if codec == "h264" else HEVC_ENCODER
-    use_profile = default_profile(codec, profile)
+    plat = platform_name or get_platform().name
+    if available_encoders is not None:
+        choices = available_codec_choices(
+            None,
+            platform_name=plat,
+            available_encoders=available_encoders,
+        )
+    else:
+        probed_bin = ffmpeg_bin if ffmpeg_bin and Path(ffmpeg_bin).is_file() else find_ffmpeg()
+        choices = available_codec_choices(probed_bin, platform_name=plat)
+
+    choice = resolve_choice(codec, choices)
+    use_profile = default_profile(choice.codec, choice.family, profile)
+    backend = backend_for_family(choice.family)
+    video_args = backend.build_video_args(
+        codec=choice.codec,
+        profile=use_profile,
+        preset=preset,
+    )
     vf = scale_filter(resolution_mode, max_width, max_height, scale_factor)
 
     cmd: list[str] = [
@@ -488,21 +527,8 @@ def build_ffmpeg_command(
         "0:v:0",
         "-map",
         "0:a?",
-        "-c:v",
-        encoder,
-        "-profile:v",
-        use_profile,
-        "-q:v",
-        str(knobs["q"]),
-        "-realtime",
-        "1" if knobs["realtime"] else "0",
-        "-prio_speed",
-        "1" if knobs["prio_speed"] else "0",
+        *video_args,
     ]
-    if codec == "hevc":
-        cmd += ["-tag:v", "hvc1"]
-        if use_profile == "main10":
-            cmd += ["-pix_fmt", "p010le"]
     if vf:
         cmd += ["-vf", vf]
     cmd += [

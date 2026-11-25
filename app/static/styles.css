@@ -336,6 +336,16 @@ fieldset.seg {
   color: #d6f3e4;
 }
 
+.seg-opt.soft span {
+  color: var(--muted);
+}
+
+.seg-opt.soft input:checked + span {
+  border-color: #4a5560;
+  background: #1a1e22;
+  color: var(--text);
+}
+
 .res-extra {
   display: grid;
   grid-template-columns: 1fr 1fr;

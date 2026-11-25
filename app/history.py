@@ -244,6 +244,8 @@ def record_from_job(
         "output_path": output_path,
         "output_name": _file_name(output_path),
         "codec": job.get("codec"),
+        "codec_label": job.get("codec_label"),
+        "encoder_family": job.get("encoder_family"),
         "preset": job.get("preset"),
         "profile": job.get("profile"),
         "resolution": job.get("resolution") or {"mode": "original"},

@@ -4,7 +4,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-Codec = Literal["h264", "hevc"]
+# Codec field accepts CodecChoice.id (e.g. hevc_videotoolbox, libx264) or legacy h264/hevc.
 Preset = Literal["speed", "balanced", "quality"]
 ResolutionMode = Literal["original", "pixels", "factor"]
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
@@ -20,7 +20,7 @@ class ResolutionSpec(BaseModel):
 class JobCreate(BaseModel):
     input_path: str
     output_path: str
-    codec: Codec = "hevc"
+    codec: str = "hevc"
     profile: Optional[str] = None
     preset: Preset = "speed"
     resolution: ResolutionSpec = Field(default_factory=ResolutionSpec)
@@ -31,6 +31,14 @@ class JobCreate(BaseModel):
         value = (value or "").strip()
         if not value:
             raise ValueError("Path is required")
+        return value
+
+    @field_validator("codec")
+    @classmethod
+    def strip_codec(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            raise ValueError("Codec is required")
         return value
 
 
@@ -67,7 +75,7 @@ class JobPublic(BaseModel):
     status: JobStatus
     input_path: str
     output_path: str
-    codec: Codec
+    codec: str
     profile: str
     preset: Preset
     resolution: ResolutionSpec
@@ -79,3 +87,5 @@ class JobPublic(BaseModel):
     error: Optional[str] = None
     ffmpeg_cmd: list[str] = Field(default_factory=list)
     queue_position: Optional[int] = None
+    codec_label: Optional[str] = None
+    encoder_family: Optional[str] = None

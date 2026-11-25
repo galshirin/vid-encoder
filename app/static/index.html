@@ -10,10 +10,10 @@
     <div class="app">
       <header class="top">
         <div class="brand">
-          <span class="mark" aria-hidden="true">VT</span>
+          <span class="mark" aria-hidden="true">VE</span>
           <div>
             <h1>Vid Encoder</h1>
-            <p>Local VideoToolbox encode · MP4 · audio copy</p>
+            <p id="brand-sub">Local hardware encode · MP4 · audio copy</p>
           </div>
         </div>
         <div class="top-meta">
@@ -28,7 +28,7 @@
         <section class="panel" aria-labelledby="add-heading">
           <div class="panel-head">
             <h2 id="add-heading">Add job</h2>
-            <span class="hint">On other computers use Browse or paste a path. Open… / Save… only work on this Mac.</span>
+            <span class="hint" id="host-hint">On other computers use Browse or paste a path. Open… / Save… only work on the host machine.</span>
           </div>
 
           <form id="job-form" class="form" autocomplete="off">
@@ -40,7 +40,7 @@
                   name="input_path"
                   type="text"
                   spellcheck="false"
-                  placeholder="/Users/you/Movies/example.mp4 or /Volumes/media/clip.mov"
+                  placeholder="/Users/… or C:\Videos\clip.mov"
                 />
                 <button type="button" class="btn ghost" data-browse="input">Browse</button>
                 <button type="button" class="btn ghost" data-pick="input">Open…</button>
@@ -66,16 +66,13 @@
 
             <fieldset class="seg">
               <legend>Video codec</legend>
-              <div class="seg-row" role="radiogroup" aria-label="Video codec">
-                <label class="seg-opt">
-                  <input type="radio" name="codec" value="h264" />
-                  <span>H.264</span>
-                </label>
+              <div class="seg-row" id="codec-row" role="radiogroup" aria-label="Video codec">
                 <label class="seg-opt">
                   <input type="radio" name="codec" value="hevc" checked />
-                  <span>HEVC</span>
+                  <span>H.265</span>
                 </label>
               </div>
+              <p id="codec-disclaimer" class="blurb hidden"></p>
             </fieldset>
 
             <fieldset class="seg">

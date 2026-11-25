@@ -9,7 +9,7 @@ def test_index_and_status():
         home = client.get("/")
         assert home.status_code == 200
         assert "Vid Encoder" in home.text
-        assert 'value="hevc" checked' in home.text
+        assert 'name="codec"' in home.text
         assert 'value="speed" checked' in home.text
         assert "Encoder profile" not in home.text
         assert 'id="profile"' not in home.text
@@ -19,8 +19,10 @@ def test_index_and_status():
         data = status.json()
         assert "ffmpeg" in data
         assert "presets" in data
-        assert data["defaults"]["codec"] == "hevc"
+        assert "codecs" in data
+        assert "platform" in data
         assert data["defaults"]["preset"] == "speed"
+        assert isinstance(data["defaults"]["codec"], str)
         assert data["bind"]["host"] == "0.0.0.0"
         assert data["bind"]["port"] == 8080
         assert data["urls"]["localhost"] == "http://127.0.0.1:8080"
@@ -63,7 +65,8 @@ def test_browse_shortcuts():
         assert res.status_code == 200
         names = {item["name"] for item in res.json()["entries"]}
         assert "Home" in names
-        assert any("Volumes" in name for name in names)
+        # macOS lists Volumes; Windows lists fixed drives instead.
+        assert any("Volumes" in name or name.startswith("Drive ") for name in names)
 
 
 def test_history_api_list_delete_and_clear():

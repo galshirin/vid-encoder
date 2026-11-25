@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from app.encoders.probe import resolve_choice
 from app.ffmpeg import (
     FFmpegError,
     build_ffmpeg_command,
@@ -24,6 +25,7 @@ from app.history import (
 )
 from app.models import JobCreate
 from app.paths import PathError, validate_input_file, validate_output_file
+from app.platform.detect import get_platform
 
 _jobs: dict[str, dict[str, Any]] = {}
 _order: list[str] = []
@@ -128,9 +130,7 @@ def is_paused() -> bool:
 async def enqueue(body: JobCreate) -> dict[str, Any]:
     ffmpeg_bin = find_ffmpeg()
     if not ffmpeg_bin:
-        raise FFmpegError(
-            "FFmpeg is not installed or not on PATH. Install it with: brew install ffmpeg"
-        )
+        raise FFmpegError(get_platform().ffmpeg_install_hint())
 
     if body.resolution.mode == "pixels" and not body.resolution.max_width and not body.resolution.max_height:
         raise PathError("Set a max width and/or max height")
@@ -142,11 +142,12 @@ async def enqueue(body: JobCreate) -> dict[str, Any]:
     if input_path.resolve() == output_path.resolve():
         raise PathError("Output file cannot be the same as the input file")
 
+    choice = resolve_choice(body.codec, ffmpeg_bin=ffmpeg_bin)
     info = probe(str(input_path))
     cmd = build_ffmpeg_command(
         input_path=str(input_path),
         output_path=str(output_path),
-        codec=body.codec,
+        codec=choice.id,
         profile=body.profile,
         preset=body.preset,
         resolution_mode=body.resolution.mode,
@@ -162,7 +163,9 @@ async def enqueue(body: JobCreate) -> dict[str, Any]:
         "status": "queued",
         "input_path": str(input_path),
         "output_path": str(output_path),
-        "codec": body.codec,
+        "codec": choice.id,
+        "codec_label": choice.label,
+        "encoder_family": choice.family,
         "profile": cmd[cmd.index("-profile:v") + 1] if "-profile:v" in cmd else (body.profile or ""),
         "preset": body.preset,
         "resolution": body.resolution.model_dump(),
