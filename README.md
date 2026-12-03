@@ -97,34 +97,38 @@ The desktop build is a windowed `.app` (PyInstaller + pywebview) with a local uv
 ### Download (GitHub Releases)
 
 1. Open the repo **Releases** page.
-2. Download `Vid-Encoder-macos-arm64.zip` for the tag you want.
+2. Download the zip that matches your Mac:
+   - Apple Silicon → `Vid-Encoder-macos-arm64.zip`
+   - Intel → `Vid-Encoder-macos-x86_64.zip`
 3. Unzip, then **right-click → Open** the first time (unsigned / Gatekeeper). Double-click alone may be blocked.
 
 ### Build with GitHub Actions (private free repo)
 
-Workflow: [`.github/workflows/macos-app.yml`](.github/workflows/macos-app.yml) (macOS arm64).
+Workflow: [`.github/workflows/macos-app.yml`](.github/workflows/macos-app.yml) builds **both** arm64 (`macos-15`) and Intel (`macos-15-intel`) and attaches both zips to the Release.
 
-- **Preferred:** push a version tag so a Release is created and the zip is attached:
+- **Preferred:** push a version tag so a Release is created and the zips are attached:
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-- **Manual:** Actions → **macOS app** → **Run workflow** (uploads a workflow artifact; no Release unless you tagged).
+- **Manual:** Actions → **macOS app** → **Run workflow** (uploads workflow artifacts; no Release unless you tagged).
 
-macOS runners draw from the free private-repo compute allowance — use tags / manual runs, not every commit.
+macOS runners draw from the free private-repo compute allowance — dual-arch roughly doubles minutes per release. Prefer tags / manual runs, not every commit.
 
 ### Build locally
+
+On the Mac architecture you want to ship (Apple Silicon or Intel):
 
 ```bash
 ./scripts/macos/build_app.sh
 ```
 
-That creates `.venv-build`, installs `requirements.txt` + `requirements-desktop.txt`, fetches static ffmpeg/ffprobe into `packaging/macos/vendor/` (gitignored), runs PyInstaller, copies binaries into `Contents/Resources/bin/`, ad-hoc codesigns, and writes:
+That creates `.venv-build`, installs `requirements.txt` + `requirements-desktop.txt`, fetches arch-matched static ffmpeg/ffprobe into `packaging/macos/vendor/ffmpeg/<arch>/` (gitignored), runs PyInstaller, copies binaries into `Contents/Resources/bin/`, ad-hoc codesigns, and writes:
 
 - `dist/Vid Encoder.app`
-- `dist/Vid-Encoder-macos-$(uname -m).zip`
+- `dist/Vid-Encoder-macos-arm64.zip` or `dist/Vid-Encoder-macos-x86_64.zip`
 
 **FFmpeg (GPL):** the app bundles ffmpeg/ffprobe. License texts and a redistribution notice land under `Contents/Resources/licenses/`. Source offer details are in that NOTICE (and the matching FFmpeg GitHub tag used at fetch time).
 

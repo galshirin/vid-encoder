@@ -4,12 +4,13 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VENDOR_DIR="${REPO_ROOT}/packaging/macos/vendor/ffmpeg"
+ARCH="$(uname -m)"
+# Keep arm64 / x86_64 trees separate so local multi-arch builds do not clobber each other.
+VENDOR_DIR="${REPO_ROOT}/packaging/macos/vendor/ffmpeg/${ARCH}"
 LICENSES_DIR="${VENDOR_DIR}/licenses"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vid-encoder-ffmpeg.XXXXXX")"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
-ARCH="$(uname -m)"
 UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 # FFmpeg release tag used for LICENSE / COPYING texts (match preferred binary major when possible).
 FFMPEG_SRC_TAG="n9.1"
@@ -139,6 +140,26 @@ verify_or_record_sha "${VENDOR_DIR}/ffprobe" "${VENDOR_DIR}/ffprobe.sha256" "${F
 
 bless_binary "${VENDOR_DIR}/ffmpeg"
 bless_binary "${VENDOR_DIR}/ffprobe"
+
+echo "==> Verifying binary architecture (${ARCH})"
+for bin in ffmpeg ffprobe; do
+  info="$(file "${VENDOR_DIR}/${bin}")"
+  echo "    ${info}"
+  case "${ARCH}" in
+    arm64)
+      echo "${info}" | grep -qi 'arm64' || {
+        echo "ERROR: ${bin} is not arm64" >&2
+        exit 1
+      }
+      ;;
+    x86_64)
+      echo "${info}" | grep -qi 'x86_64' || {
+        echo "ERROR: ${bin} is not x86_64" >&2
+        exit 1
+      }
+      ;;
+  esac
+done
 
 echo "==> Fetching FFmpeg license texts (tag ${FFMPEG_SRC_TAG})"
 for name in LICENSE.md COPYING.LGPLv2.1 COPYING.GPLv2; do

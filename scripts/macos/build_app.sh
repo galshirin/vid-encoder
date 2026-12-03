@@ -6,14 +6,24 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 ARCH="$(uname -m)"
+case "${ARCH}" in
+  arm64|x86_64) ;;
+  *)
+    echo "ERROR: unsupported architecture: ${ARCH}" >&2
+    exit 1
+    ;;
+esac
+
 VENV="${REPO_ROOT}/.venv-build"
 SPEC="${REPO_ROOT}/packaging/macos/vid_encoder.spec"
-VENDOR="${REPO_ROOT}/packaging/macos/vendor/ffmpeg"
+VENDOR="${REPO_ROOT}/packaging/macos/vendor/ffmpeg/${ARCH}"
 APP_PATH="${REPO_ROOT}/dist/Vid Encoder.app"
 RESOURCES="${APP_PATH}/Contents/Resources"
 BIN_DIR="${RESOURCES}/bin"
 LICENSE_DST="${RESOURCES}/licenses/ffmpeg"
 ZIP_PATH="${REPO_ROOT}/dist/Vid-Encoder-macos-${ARCH}.zip"
+
+echo "==> Building for ${ARCH}"
 
 echo "==> Creating build venv at ${VENV}"
 python3 -m venv "${VENV}"

@@ -1,4 +1,4 @@
-# Build the unsigned macOS .app zip and attach it to a GitHub Release.
+# Build unsigned macOS .app zips (Apple Silicon + Intel) and attach to a GitHub Release.
 # Private free repos: prefer tags / manual runs (macOS minutes are limited).
 name: macOS app
 
@@ -17,9 +17,19 @@ concurrency:
 
 jobs:
   build:
-    name: Build (arm64)
-    # Private-repo standard arm64 labels: macos-15 / macos-latest (not macos-14).
-    runs-on: macos-15
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Standard private-repo arm64 / Intel labels (not macos-14).
+          - os: macos-15
+            arch: arm64
+            artifact: Vid-Encoder-macos-arm64
+          - os: macos-15-intel
+            arch: x86_64
+            artifact: Vid-Encoder-macos-x86_64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,26 +42,57 @@ jobs:
       - name: Build app zip
         run: ./scripts/macos/build_app.sh
 
+      - name: Verify zip architecture
+        run: |
+          set -euo pipefail
+          zip="dist/Vid-Encoder-macos-${{ matrix.arch }}.zip"
+          test -f "$zip"
+          # Spot-check the ffmpeg binary inside the zip matches this runner.
+          tmp="$(mktemp -d)"
+          unzip -q -j "$zip" "Vid Encoder.app/Contents/Resources/bin/ffmpeg" -d "$tmp"
+          file "$tmp/ffmpeg"
+          case "${{ matrix.arch }}" in
+            arm64) file "$tmp/ffmpeg" | grep -qi 'arm64\|Mach-O 64-bit executable arm64' ;;
+            x86_64) file "$tmp/ffmpeg" | grep -qi 'x86_64\|Mach-O 64-bit executable x86_64' ;;
+          esac
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Vid-Encoder-macos-arm64
-          path: dist/Vid-Encoder-macos-*.zip
+          name: ${{ matrix.artifact }}
+          path: dist/Vid-Encoder-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: Vid-Encoder-macos-*
+          merge-multiple: true
+
+      - name: Publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(dist/Vid-Encoder-macos-*.zip)
+          files=(artifacts/Vid-Encoder-macos-*.zip)
           if [[ ${#files[@]} -eq 0 ]]; then
-            echo "No zip found under dist/" >&2
+            echo "No zip artifacts found" >&2
+            find artifacts -type f >&2 || true
             exit 1
           fi
+          ls -lh "${files[@]}"
           tag="${GITHUB_REF_NAME}"
           if gh release view "${tag}" >/dev/null 2>&1; then
             gh release upload "${tag}" "${files[@]}" --clobber

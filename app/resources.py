@@ -54,10 +54,17 @@ def bundled_ffmpeg_dirs() -> tuple[str, ...]:
     if frozen is not None:
         dirs.append(str(frozen / "bin"))
         dirs.append(str(frozen / "Resources" / "bin"))
-    # Dev convenience: local vendor tree next to the repo packaging folder.
-    repo_vendor = Path(__file__).resolve().parents[1] / "packaging" / "macos" / "vendor" / "ffmpeg"
-    if repo_vendor.is_dir():
-        dirs.append(str(repo_vendor))
+    # Dev convenience: local vendor trees next to the repo packaging folder.
+    vendor_root = Path(__file__).resolve().parents[1] / "packaging" / "macos" / "vendor" / "ffmpeg"
+    import platform as py_platform
+
+    machine = py_platform.machine()
+    for candidate in (
+        vendor_root / machine,
+        vendor_root,  # legacy flat layout
+    ):
+        if candidate.is_dir():
+            dirs.append(str(candidate))
     # Preserve order, drop duplicates.
     unique: list[str] = []
     seen: set[str] = set()
