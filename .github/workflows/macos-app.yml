@@ -18,7 +18,8 @@ concurrency:
 jobs:
   build:
     name: Build (arm64)
-    runs-on: macos-14
+    # Private-repo standard arm64 labels: macos-15 / macos-latest (not macos-14).
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
