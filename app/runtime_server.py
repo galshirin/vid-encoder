@@ -30,18 +30,38 @@ def set_window(window: Any) -> None:
     _window = window
 
 
+def _probe_host(host: str) -> str:
+    return "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
+
+
+def _port_is_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((_probe_host(host), port), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
 def _wait_for_port(host: str, port: int, timeout: float = 20.0) -> None:
-    probe_host = "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
     deadline = time.time() + timeout
     last_error: Optional[OSError] = None
     while time.time() < deadline:
         try:
-            with socket.create_connection((probe_host, port), timeout=0.4):
+            with socket.create_connection((_probe_host(host), port), timeout=0.4):
                 return
         except OSError as exc:
             last_error = exc
             time.sleep(0.05)
-    raise RuntimeError(f"Server did not start on {probe_host}:{port}") from last_error
+    raise RuntimeError(f"Server did not start on {_probe_host(host)}:{port}") from last_error
+
+
+def _wait_for_port_closed(host: str, port: int, timeout: float = 10.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not _port_is_open(host, port):
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"Port {_probe_host(host)}:{port} did not release after stop")
 
 
 def ui_url(port: Optional[int] = None) -> str:
@@ -81,12 +101,23 @@ def stop_server(timeout: float = 10.0) -> None:
     with _lock:
         server = _server
         thread = _thread
+        host = listen_host()
+        port = listen_port()
         _server = None
         _thread = None
     if server is not None:
         server.should_exit = True
     if thread is not None:
         thread.join(timeout=timeout)
+        if thread.is_alive():
+            raise RuntimeError("Server thread did not exit during stop")
+    # Avoid racing a respawn while the previous bind still holds the socket.
+    try:
+        _wait_for_port_closed(host, port, timeout=min(5.0, timeout))
+    except RuntimeError:
+        # Port may have been unbound already, or owned by something else.
+        if _port_is_open(host, port):
+            raise
 
 
 def rebind_to_settings() -> dict[str, Any]:
@@ -94,6 +125,7 @@ def rebind_to_settings() -> dict[str, Any]:
     global _rebinding
     from app.main import app
 
+    old_host = listen_host()
     old_port = listen_port()
     desired_host = resolve_host()
     desired_port = resolve_port()
@@ -107,7 +139,19 @@ def rebind_to_settings() -> dict[str, Any]:
         stop_server()
         with _lock:
             _spawn(desired_host, desired_port, app)
-        _wait_for_port(desired_host, desired_port)
+        try:
+            _wait_for_port(desired_host, desired_port)
+        except Exception:
+            # Last-ditch: try to bring the previous bind back so the UI is not dead.
+            if (desired_host, desired_port) != (old_host, old_port):
+                try:
+                    stop_server(timeout=5.0)
+                except Exception:
+                    pass
+                with _lock:
+                    _spawn(old_host, old_port, app)
+                _wait_for_port(old_host, old_port)
+            raise
         url = ui_url(desired_port)
         window = _window
         if window is not None:

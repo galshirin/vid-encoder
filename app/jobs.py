@@ -39,6 +39,24 @@ _current_proc: Optional[asyncio.subprocess.Process] = None
 _current_job_id: Optional[str] = None
 
 
+def _refresh_loop_primitives() -> None:
+    """Recreate sync primitives for the current event loop.
+
+    Desktop rebind stops/starts uvicorn in-process. Module-level asyncio.Event /
+    Lock objects (and a zombie worker Task) can then leave the queue worker dead
+    while HTTP enqueue still works — jobs sit at status=queued forever.
+    """
+    global _lock, _pause_event, _subscribers
+    _lock = asyncio.Lock()
+    _pause_event = asyncio.Event()
+    if _queue_paused:
+        _pause_event.clear()
+    else:
+        _pause_event.set()
+    # Old SSE subscriber queues belong to the previous loop; drop them.
+    _subscribers = set()
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -442,8 +460,12 @@ async def notify_snapshot() -> None:
 
 
 def start_worker() -> None:
+    """Ensure a live queue worker on the current event loop (idempotent per loop)."""
     global _worker_task
-    if _worker_task is None or _worker_task.done():
-        _worker_task = asyncio.create_task(_worker())
+    _refresh_loop_primitives()
+    old = _worker_task
+    if old is not None and not old.done():
+        old.cancel()
+    _worker_task = asyncio.create_task(_worker())
 
 
