@@ -197,17 +197,14 @@ Windowed onedir folder (PyInstaller + pywebview) with a local uvicorn server and
 2. Download the zip that matches your PC:
    - 64-bit Intel/AMD → `Vid-Encoder-windows-x64.zip`
    - Windows on ARM → `Vid-Encoder-windows-arm64.zip`
-3. **Unblock the zip before extracting** (required on many PCs): right-click the
-   `.zip` → **Properties** → check **Unblock** → **OK**. Skipping this can make
-   the app crash on launch with `Failed to resolve Python.Runtime.Loader.Initialize`
-   (Windows blocks the bundled .NET DLL as “from the internet”).
-4. Unzip, then run `Vid Encoder\Vid Encoder.exe`.
-5. If you already extracted without unblocking, run
-   `Vid Encoder\Unblock-App.ps1` once (or
-   `Get-ChildItem -Recurse '...\Vid Encoder' | Unblock-File`), then start the app
-   again.
-6. First launch may show **Windows protected your PC** (unsigned). Choose
+3. Unzip, then run `Vid Encoder\Vid Encoder.exe`.
+4. First launch may show **Windows protected your PC** (unsigned). Choose
    **More info** → **Run anyway**.
+5. If an older build crashes with
+   `Failed to resolve Python.Runtime.Loader.Initialize`, Windows blocked the
+   bundled .NET DLL (Mark-of-the-Web). Current builds clear that on startup.
+   For older zips: right-click the `.zip` → **Properties** → **Unblock** before
+   extract, or run `Vid Encoder\Unblock-App.ps1` once.
 
 ### Build with GitHub Actions
 
@@ -361,5 +358,5 @@ rules. They do not require a real GPU or sample video.
   queue encodes unless `VID_ENCODER_TOKEN` is set.
 - No Intel QSV, AMD AMF, Windows UNC browsing, or signed / notarized installers
   yet.
-- Windows release zips from the browser may need **Unblock** before extract (see
-  Download steps). Otherwise pythonnet can fail loading `Python.Runtime.dll`.
+- Older Windows zips may need **Unblock** before extract if pythonnet fails on
+  `Python.Runtime.dll` (see Download steps). Current builds self-clear Mark-of-the-Web.
