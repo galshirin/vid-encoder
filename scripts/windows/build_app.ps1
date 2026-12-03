@@ -121,6 +121,9 @@ Copy-Item -Force (Join-Path $RepoRoot "packaging\windows\licenses\NOTICE.txt") (
 Copy-Item -Force (Join-Path $RepoRoot "LICENSE") (Join-Path $AppLicenses "LICENSE")
 Copy-Item -Force (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") (Join-Path $AppLicenses "THIRD_PARTY_NOTICES.md")
 
+Write-Host "==> Copying Unblock-App.ps1 helper"
+Copy-Item -Force (Join-Path $RepoRoot "packaging\windows\Unblock-App.ps1") (Join-Path $AppDir "Unblock-App.ps1")
+
 Write-Host "==> Creating zip"
 if (Test-Path $ZipPath) {
     Remove-Item -Force $ZipPath
