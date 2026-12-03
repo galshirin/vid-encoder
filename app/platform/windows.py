@@ -50,6 +50,11 @@ class WindowsPlatform:
             "Install it with winget (winget install Gyan.FFmpeg) or add ffmpeg.exe to PATH."
         )
 
+    def after_attach_webview_close_guard(self, window, on_closing) -> None:
+        # Window X / Alt+F4 go through pywebview FormClosing → events.closing.
+        # Reserved for future Win32-specific quit hooks if needed.
+        return None
+
     def pick_open_file(self) -> str:
         return _tk_dialog("open")
 

@@ -134,6 +134,8 @@ That creates `.venv-build`, installs `requirements.txt` + `requirements-desktop.
 
 **LAN / port:** desktop defaults keep LAN **off**. Toggle LAN and the listen port in the UI and Save — the desktop app rebinds in place (blocked while a job is running). `python -m app` still needs a process restart for bind changes.
 
+**Quit while encoding:** the desktop app confirms before close / quit (including macOS ⌘Q) if a job is running; confirming stops the encode.
+
 ## Access from another computer
 
 1. Start the app on the machine that has FFmpeg / the GPU encoder.

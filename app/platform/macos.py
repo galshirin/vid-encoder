@@ -54,6 +54,11 @@ class MacOSPlatform:
             "Install it with: brew install ffmpeg"
         )
 
+    def after_attach_webview_close_guard(self, window, on_closing) -> None:
+        # Cmd+Q is handled by pywebview's NSApplication terminate path, which
+        # already consults window.events.closing (same handler as the red close button).
+        return None
+
     def pick_open_file(self) -> str:
         script = 'POSIX path of (choose file with prompt "Select a video to encode")'
         return _osascript(script)

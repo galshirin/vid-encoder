@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 
 
 class PickerError(Exception):
@@ -31,4 +31,16 @@ class PlatformAdapter(Protocol):
         ...
 
     def ffmpeg_install_hint(self) -> str:
+        ...
+
+    def after_attach_webview_close_guard(
+        self,
+        window: Any,
+        on_closing: Callable[..., bool],
+    ) -> None:
+        """Optional OS-specific quit hooks after the shared webview close guard is attached.
+
+        pywebview already maps macOS Cmd+Q and Windows window-close into
+        ``window.events.closing``. Use this for extras that are truly OS-only.
+        """
         ...
