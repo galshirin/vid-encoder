@@ -18,6 +18,7 @@ from app.encoders.probe import (
     get_encoder_names,
     resolve_choice,
 )
+from app.procutil import run as run_hidden
 from app.encoders.quality import UI_PRESETS, ui_presets_for_family
 from app.platform.detect import get_platform
 
@@ -105,7 +106,7 @@ def find_ffprobe() -> Optional[str]:
 
 def ffmpeg_version(ffmpeg_bin: str) -> str:
     try:
-        result = subprocess.run(
+        result = run_hidden(
             [ffmpeg_bin, "-version"],
             capture_output=True,
             text=True,
@@ -259,7 +260,7 @@ def probe(input_path: str, ffprobe_bin: Optional[str] = None) -> dict[str, Any]:
     if not path.is_file():
         raise FFmpegError(f"Input file not found: {input_path}")
     try:
-        result = subprocess.run(
+        result = run_hidden(
             [
                 binary,
                 "-v",

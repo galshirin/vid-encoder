@@ -53,12 +53,14 @@ cp -f "${VENDOR}/ffprobe" "${BIN_DIR}/ffprobe"
 chmod +x "${BIN_DIR}/ffmpeg" "${BIN_DIR}/ffprobe"
 xattr -cr "${BIN_DIR}/ffmpeg" "${BIN_DIR}/ffprobe" 2>/dev/null || true
 
-echo "==> Copying FFmpeg licenses"
+echo "==> Copying licenses"
 cp -f "${VENDOR}/NOTICE.txt" "${LICENSE_DST}/NOTICE.txt"
 cp -f "${VENDOR}/licenses/"* "${LICENSE_DST}/" 2>/dev/null || true
-# Also keep the packaging template notice at Resources/licenses/
+# Project + third-party notices at Resources/licenses/
 mkdir -p "${RESOURCES}/licenses"
 cp -f "${REPO_ROOT}/packaging/macos/licenses/NOTICE.txt" "${RESOURCES}/licenses/NOTICE.txt"
+cp -f "${REPO_ROOT}/LICENSE" "${RESOURCES}/licenses/LICENSE"
+cp -f "${REPO_ROOT}/THIRD_PARTY_NOTICES.md" "${RESOURCES}/licenses/THIRD_PARTY_NOTICES.md"
 
 echo "==> Ad-hoc codesigning app bundle"
 codesign --force --deep -s - "${APP_PATH}"

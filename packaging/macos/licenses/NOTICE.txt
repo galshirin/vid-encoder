@@ -1,5 +1,17 @@
-Vid Encoder — third-party notices (macOS app)
+Vid Encoder — notices (macOS app)
 
+Project license
+---------------
+Vid Encoder itself is licensed under the MIT License. A copy of LICENSE is
+placed alongside this file in Contents/Resources/licenses/.
+
+Third-party components
+----------------------
+See THIRD_PARTY_NOTICES.md in this folder (and in the source repository) for
+Python dependencies, PyInstaller, and system requirements.
+
+Bundled FFmpeg
+--------------
 This application bundles FFmpeg binaries under the GNU General Public License
 (GPL), version 2 or later, as built by the upstream static-build providers
 referenced at build time.

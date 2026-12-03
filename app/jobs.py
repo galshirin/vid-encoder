@@ -26,6 +26,7 @@ from app.history import (
 from app.models import JobCreate
 from app.paths import PathError, validate_input_file, validate_output_file
 from app.platform.detect import get_platform
+from app.procutil import hidden_run_kwargs
 
 _jobs: dict[str, dict[str, Any]] = {}
 _order: list[str] = []
@@ -284,6 +285,7 @@ async def _run_job(job: dict[str, Any]) -> None:
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            **hidden_run_kwargs(),
         )
     except OSError as exc:
         job["status"] = "failed"

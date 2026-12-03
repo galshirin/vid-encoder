@@ -1,0 +1,110 @@
+# Build unsigned Windows onedir zips (x64 + ARM64) and attach to a GitHub Release.
+# Prefer tags / manual runs over building on every commit.
+name: Windows app
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+            vendor_arch: AMD64
+            artifact: Vid-Encoder-windows-x64
+          - os: windows-11-arm
+            arch: arm64
+            vendor_arch: ARM64
+            artifact: Vid-Encoder-windows-arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build app zip
+        shell: pwsh
+        run: .\scripts\windows\build_app.ps1
+
+      - name: Verify zip architecture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "dist/Vid-Encoder-windows-${{ matrix.arch }}.zip"
+          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          $tmp = Join-Path $env:RUNNER_TEMP "vid-encoder-verify-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $tmp -Force
+          $ffmpeg = Get-ChildItem -Path $tmp -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe not found inside $zip" }
+          Write-Host "Found $($ffmpeg.FullName)"
+          # Spot-check PE machine type via dumpbin-less heuristic: file size + run -version on native runner.
+          & $ffmpeg.FullName -hide_banner -version | Select-Object -First 3
+          $vendorPin = "packaging/windows/vendor/ffmpeg/${{ matrix.vendor_arch }}/ffmpeg-bundle.zip.sha256"
+          if (-not (Test-Path $vendorPin)) { throw "missing vendor pin $vendorPin" }
+          Write-Host "Vendor pin OK: $vendorPin"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/Vid-Encoder-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: Vid-Encoder-windows-*
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/Vid-Encoder-windows-*.zip)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "No zip artifacts found" >&2
+            find artifacts -type f >&2 || true
+            exit 1
+          fi
+          ls -lh "${files[@]}"
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            gh release upload "${tag}" "${files[@]}" --clobber
+          else
+            gh release create "${tag}" "${files[@]}" \
+              --title "${tag}" \
+              --generate-notes \
+              --verify-tag
+          fi

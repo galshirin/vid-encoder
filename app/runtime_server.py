@@ -75,7 +75,19 @@ def _spawn(host: str, port: int, app: Any) -> None:
 
     net_mod._runtime_host = host
     net_mod._runtime_port = port
-    config = uvicorn.Config(app, host=host, port=port, log_level="info", reload=False)
+    # use_colors=False avoids uvicorn formatters calling sys.stdout.isatty() when
+    # stdout is None (PyInstaller windowed / console=False builds on Windows).
+    # timeout_graceful_shutdown keeps threaded stop from hanging on open SSE /
+    # keep-alive sockets (WebView EventSource) when force_exit is also set.
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="info",
+        reload=False,
+        use_colors=False,
+        timeout_graceful_shutdown=2,
+    )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="vid-encoder-uvicorn", daemon=True)
     _server = server
@@ -106,7 +118,11 @@ def stop_server(timeout: float = 10.0) -> None:
         _server = None
         _thread = None
     if server is not None:
+        # force_exit is required: the desktop UI holds an EventSource (/api/events).
+        # Without it, uvicorn waits forever for connections (graceful timeout default
+        # is None) and rebind appears stuck on "Applying network settings…".
         server.should_exit = True
+        server.force_exit = True
     if thread is not None:
         thread.join(timeout=timeout)
         if thread.is_alive():
@@ -153,6 +169,9 @@ def rebind_to_settings() -> dict[str, Any]:
                 _wait_for_port(old_host, old_port)
             raise
         url = ui_url(desired_port)
+        # Clear the flag before load_url — pywebview may block until navigation finishes.
+        with _lock:
+            _rebinding = False
         window = _window
         if window is not None:
             try:
@@ -179,5 +198,25 @@ def schedule_rebind(delay: float = 0.35) -> None:
             rebind_to_settings()
         except Exception as exc:  # noqa: BLE001
             print(f"Network rebind failed: {exc}", flush=True)
+            # Best-effort: bring a server back so the desktop UI is not dead.
+            try:
+                from app.main import app
+
+                with _lock:
+                    alive = _thread is not None and _thread.is_alive()
+                if not alive:
+                    host = resolve_host()
+                    port = resolve_port()
+                    with _lock:
+                        _spawn(host, port, app)
+                    _wait_for_port(host, port, timeout=10.0)
+                    window = _window
+                    if window is not None:
+                        try:
+                            window.load_url(ui_url(port))
+                        except Exception:
+                            pass
+            except Exception as recover_exc:  # noqa: BLE001
+                print(f"Network rebind recovery failed: {recover_exc}", flush=True)
 
     threading.Thread(target=_run, name="vid-encoder-rebind", daemon=True).start()

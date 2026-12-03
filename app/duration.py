@@ -11,6 +11,7 @@ from typing import Any, Iterable, Optional
 from app.ffmpeg import find_ffprobe, format_duration
 from app.history import data_dir
 from app.paths import PathError, ensure_allowed, is_media_suffix, normalize_absolute
+from app.procutil import run as run_hidden
 
 _lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
@@ -238,7 +239,7 @@ def probe_media(path: str, timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
     if not binary:
         return {"duration": None, "width": None, "height": None, "bit_rate": None}
     try:
-        result = subprocess.run(
+        result = run_hidden(
             [
                 binary,
                 "-v",

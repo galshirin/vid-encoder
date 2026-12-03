@@ -7,6 +7,7 @@ from app.encoders.base import CodecChoice, EncoderBackend
 from app.encoders.nvenc import NvencBackend
 from app.encoders.software import SoftwareBackend
 from app.encoders.videotoolbox import VideoToolboxBackend
+from app.procutil import run as run_hidden
 
 _encoder_cache: dict[str, set[str]] = {}
 
@@ -39,7 +40,7 @@ def _backends_for_platform(platform_name: str) -> list[EncoderBackend]:
     elif platform_name == "windows":
         backends.append(NvencBackend())
     else:
-        # Linux / unknown: software only in Phase 1 (no QSV/AMF yet).
+        # Linux / unknown: software only (no QSV/AMF yet).
         pass
     backends.append(SoftwareBackend())
     return backends
@@ -50,7 +51,7 @@ def get_encoder_names(ffmpeg_bin: str, *, force: bool = False) -> set[str]:
         return _encoder_cache[ffmpeg_bin]
     found: set[str] = set()
     try:
-        result = subprocess.run(
+        result = run_hidden(
             [ffmpeg_bin, "-hide_banner", "-encoders"],
             capture_output=True,
             text=True,
@@ -99,7 +100,7 @@ def available_codec_choices(
 
 
 def _all_known_choices() -> list[CodecChoice]:
-    """Every Phase-1 choice, ignoring platform/probe (for offline command construction)."""
+    """Every known choice, ignoring platform/probe (for offline command construction)."""
     fake = {
         "h264_videotoolbox",
         "hevc_videotoolbox",

@@ -8,6 +8,7 @@ env/
 dist/
 build/
 packaging/macos/vendor/
+packaging/windows/vendor/
 
 # Python cruft
 __pycache__/

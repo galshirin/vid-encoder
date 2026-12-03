@@ -6,6 +6,7 @@ const state = {
   history: [],
   paused: false,
   probe: null,
+  eventSource: null,
   browserMode: "input",
   browserPath: "",
   browserEntries: [],
@@ -395,7 +396,28 @@ async function saveNetworkSettings() {
         urls: state.status && state.status.urls,
         lan_active: state.status && state.status.lan_active,
       });
-      // Desktop reloads the window after rebind; keep controls disabled briefly.
+      // Close SSE so the old uvicorn can shut down without waiting on it.
+      if (state.eventSource) {
+        try {
+          state.eventSource.close();
+        } catch (_) {
+          /* ignore */
+        }
+        state.eventSource = null;
+      }
+      // Desktop reloads the window after rebind; if that fails, recover.
+      window.setTimeout(async () => {
+        try {
+          await loadStatus();
+          if (saveBtn) saveBtn.disabled = false;
+        } catch (_) {
+          try {
+            location.reload();
+          } catch (_) {
+            /* ignore */
+          }
+        }
+      }, 8000);
       return;
     }
     await loadStatus();
@@ -541,7 +563,15 @@ function applySnapshot(data) {
 }
 
 function connectEvents() {
+  if (state.eventSource) {
+    try {
+      state.eventSource.close();
+    } catch (_) {
+      /* ignore */
+    }
+  }
   const es = new EventSource(withToken("/api/events"));
+  state.eventSource = es;
   es.onmessage = (event) => {
     const data = JSON.parse(event.data);
     if (data.type === "progress") {

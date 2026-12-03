@@ -1,5 +1,5 @@
 # Build unsigned macOS .app zips (Apple Silicon + Intel) and attach to a GitHub Release.
-# Private free repos: prefer tags / manual runs (macOS minutes are limited).
+# Prefer tags / manual runs over building on every commit.
 name: macOS app
 
 on:
@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Standard private-repo arm64 / Intel labels (not macos-14).
+          # Apple Silicon + Intel (last Intel image label: macos-15-intel).
           - os: macos-15
             arch: arm64
             artifact: Vid-Encoder-macos-arm64
