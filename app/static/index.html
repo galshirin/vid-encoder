@@ -120,6 +120,7 @@
                   <input id="max-height" type="number" min="2" step="2" placeholder="1080" />
                 </label>
                 <p class="blurb">Aspect ratio is kept. Smaller sources are not upscaled. Dimensions forced even.</p>
+                <p id="scale-ratio" class="blurb hidden" role="status"></p>
               </div>
               <div id="res-factor" class="res-extra hidden">
                 <label>
@@ -128,9 +129,6 @@
                 </label>
                 <p class="blurb">0.5 is half size. Width and height stay even for the codec.</p>
               </div>
-              <p id="scale-warning" class="warn hidden" role="status">
-                This target isn’t an exact pixel size and would be rounded.
-              </p>
             </fieldset>
 
             <details class="cmd">

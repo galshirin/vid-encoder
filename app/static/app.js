@@ -98,7 +98,7 @@ function updateResMode() {
   const mode = selected("res_mode");
   $("res-pixels").classList.toggle("hidden", mode !== "pixels");
   $("res-factor").classList.toggle("hidden", mode !== "factor");
-  updateScaleWarning();
+  updateScaleRatio();
 }
 
 function selectedCodecChoice() {
@@ -250,7 +250,7 @@ async function probeInput() {
     state.probe = null;
     state.sourceSize = null;
     renderProbe(null);
-    updateScaleWarning();
+    updateScaleRatio();
     return;
   }
   refreshOutputFromInput(path);
@@ -265,12 +265,12 @@ async function probeInput() {
     }
     renderProbe(data.probe);
     showError("");
-    updateScaleWarning();
+    updateScaleRatio();
     previewCommand();
   } catch (err) {
     state.probe = null;
     renderProbe(null);
-    updateScaleWarning();
+    updateScaleRatio();
     showError(err.message);
   }
 }
@@ -545,17 +545,6 @@ function markOutputUserEdited() {
   state.outputTiedToInput = $("input-path").value.trim();
 }
 
-function evenFloor(value) {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  const n = Math.floor(value + 1e-9);
-  return n - (n % 2);
-}
-
-function isWholePixel(value) {
-  if (!Number.isFinite(value)) return false;
-  return Math.abs(value - Math.round(value)) < 1e-6;
-}
-
 function sourceDimensions() {
   if (state.probe && state.probe.width && state.probe.height) {
     return { w: Number(state.probe.width), h: Number(state.probe.height) };
@@ -566,89 +555,46 @@ function sourceDimensions() {
   return null;
 }
 
-function aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
-  const ow = Number(origW);
-  const oh = Number(origH);
-  if (!ow || !oh) return null;
-  if (mode === "original" || !mode) return { w: ow, h: oh };
-  if (mode === "factor") {
-    const factor = Number(scaleFactor);
-    if (!Number.isFinite(factor) || factor <= 0) return null;
-    return { w: ow * factor, h: oh * factor };
-  }
-  if (mode === "pixels") {
-    if (maxWidth == null && maxHeight == null) return { w: ow, h: oh };
-    if (maxWidth != null && maxHeight != null) {
-      const boxW = Math.min(ow, Number(maxWidth));
-      const boxH = Math.min(oh, Number(maxHeight));
-      if (boxW / ow > boxH / oh) {
-        return { w: (ow * boxH) / oh, h: boxH };
-      }
-      return { w: boxW, h: (oh * boxW) / ow };
-    }
-    if (maxWidth != null) {
-      const outW = Math.min(ow, Number(maxWidth));
-      return { w: outW, h: (outW * oh) / ow };
-    }
-    const outH = Math.min(oh, Number(maxHeight));
-    return { w: (outH * ow) / oh, h: outH };
-  }
-  return null;
+function formatScaleDivisor(original, max) {
+  const o = Number(original);
+  const m = Number(max);
+  if (!Number.isFinite(o) || !Number.isFinite(m) || o <= 0 || m <= 0) return null;
+  const ratio = o / m;
+  if (!Number.isFinite(ratio)) return null;
+  return String(ratio);
 }
 
-function scaledOutputSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
-  const exact = aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
-  if (!exact) return null;
-  if (mode === "pixels" && maxWidth != null && maxHeight == null) {
-    return { w: exact.w, h: evenFloor(exact.h) };
-  }
-  if (mode === "pixels" && maxHeight != null && maxWidth == null) {
-    return { w: evenFloor(exact.w), h: exact.h };
-  }
-  return { w: evenFloor(exact.w), h: evenFloor(exact.h) };
-}
-
-function needsScaleRoundingWarning(origW, origH, mode, maxWidth, maxHeight, scaleFactor) {
-  if (mode !== "pixels" && mode !== "factor") return false;
-  const exact = aspectPreservingSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
-  if (!exact) return false;
-  if (!isWholePixel(exact.w) || !isWholePixel(exact.h)) return true;
-  const actual = scaledOutputSize(origW, origH, mode, maxWidth, maxHeight, scaleFactor);
-  if (!actual || !actual.w || !actual.h) return false;
-  return actual.w !== Math.round(exact.w) || actual.h !== Math.round(exact.h);
-}
-
-function updateScaleWarning() {
-  const el = $("scale-warning");
+function updateScaleRatio() {
+  const el = $("scale-ratio");
   if (!el) return;
   const mode = selected("res_mode") || "original";
   const src = sourceDimensions();
-  if (mode === "original" || !src) {
+  if (mode !== "pixels" || !src) {
+    el.textContent = "";
     el.classList.add("hidden");
     return;
   }
-  let maxWidth = null;
-  let maxHeight = null;
-  let factor = null;
-  if (mode === "pixels") {
-    const w = $("max-width").value;
-    const h = $("max-height").value;
-    maxWidth = w ? Number(w) : null;
-    maxHeight = h ? Number(h) : null;
-    if (maxWidth == null && maxHeight == null) {
-      el.classList.add("hidden");
-      return;
-    }
+  const wRaw = $("max-width").value;
+  const hRaw = $("max-height").value;
+  const maxWidth = wRaw ? Number(wRaw) : null;
+  const maxHeight = hRaw ? Number(hRaw) : null;
+  const parts = [];
+  if (maxWidth != null) {
+    const ratio = formatScaleDivisor(src.w, maxWidth);
+    if (ratio != null) parts.push(ratio);
   }
-  if (mode === "factor") {
-    factor = Number($("scale-factor").value);
-    if (!Number.isFinite(factor)) {
-      el.classList.add("hidden");
-      return;
-    }
+  if (maxHeight != null) {
+    const ratio = formatScaleDivisor(src.h, maxHeight);
+    if (ratio != null) parts.push(ratio);
   }
-  const warn = needsScaleRoundingWarning(src.w, src.h, mode, maxWidth, maxHeight, factor);
-  el.classList.toggle("hidden", !warn);
+  if (!parts.length) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  const unique = [...new Set(parts)];
+  el.textContent = unique.length === 1 ? unique[0] : unique.join(" · ");
+  el.classList.remove("hidden");
 }
 
 function formatDate(ts) {
@@ -972,7 +918,7 @@ function choosePath(path, isDir) {
     $("input-path").value = path;
     rememberSourceSize(path);
     refreshOutputFromInput(path);
-    updateScaleWarning();
+    updateScaleRatio();
     closeModal();
     probeInput();
     return;
@@ -1026,8 +972,8 @@ function bind() {
   ["max-width", "max-height", "scale-factor", "output-path"].forEach((id) => {
     $(id).addEventListener("change", previewCommand);
   });
-  ["max-width", "max-height", "scale-factor"].forEach((id) => {
-    $(id).addEventListener("input", updateScaleWarning);
+  ["max-width", "max-height"].forEach((id) => {
+    $(id).addEventListener("input", updateScaleRatio);
   });
   $("output-path").addEventListener("input", markOutputUserEdited);
   $("input-path").addEventListener("input", () => {

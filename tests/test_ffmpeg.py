@@ -8,13 +8,11 @@ from app.ffmpeg import (
     build_ffmpeg_command,
     command_display,
     default_output_path,
-    needs_scale_rounding_warning,
     output_path_for_input,
     parse_progress_fields,
     parse_progress_stream,
     resolve_output_path,
     scale_filter,
-    scaled_output_size,
 )
 
 VT_ENCODERS = {"h264_videotoolbox", "hevc_videotoolbox", "libx264", "libx265"}
@@ -232,26 +230,6 @@ def test_output_name_refreshes_on_second_input_keeps_directory():
     assert Path(second) == Path("/Users/me/Movies/clip_b_encoded.mp4")
     custom_dir = output_path_for_input("/Users/me/clip_c.mov", "/Volumes/NAS/out/custom.mp4")
     assert Path(custom_dir) == Path("/Volumes/NAS/out/clip_c_encoded.mp4")
-
-
-def test_scale_rounding_warning_1920x1080():
-    half = scaled_output_size(1920, 1080, "pixels", max_width=960, max_height=540)
-    assert half == (960, 540)
-    assert needs_scale_rounding_warning(1920, 1080, "pixels", max_width=960, max_height=540) is False
-
-    hd = scaled_output_size(1920, 1080, "pixels", max_width=1280, max_height=720)
-    assert hd == (1280, 720)
-    assert needs_scale_rounding_warning(1920, 1080, "pixels", max_width=1280, max_height=720) is False
-    assert needs_scale_rounding_warning(1920, 1080, "pixels", max_width=1280) is False
-
-    assert scaled_output_size(1920, 1080, "pixels", max_width=1000) == (1000, 562)
-    assert needs_scale_rounding_warning(1920, 1080, "pixels", max_width=1000) is True
-    assert needs_scale_rounding_warning(1920, 1080, "pixels", max_width=1000, max_height=1000) is True
-
-    assert needs_scale_rounding_warning(1920, 1080, "factor", scale_factor=0.5) is False
-    assert needs_scale_rounding_warning(1920, 1080, "factor", scale_factor=0.75) is False
-    assert needs_scale_rounding_warning(1920, 1080, "original") is False
-    assert needs_scale_rounding_warning(100, 100, "pixels", max_width=51, max_height=51) is True
 
 
 def test_resolve_output_directory(tmp_path):
