@@ -18,6 +18,18 @@
         </div>
         <div class="top-meta">
           <div id="ffmpeg-pill" class="pill unknown">Checking ffmpeg…</div>
+          <div class="net-settings" aria-label="Network settings">
+            <label class="net-lan">
+              <input id="lan-enabled" type="checkbox" />
+              <span>LAN access</span>
+            </label>
+            <label class="net-port">
+              <span>Port</span>
+              <input id="listen-port" type="number" min="1" max="65535" step="1" value="8080" />
+            </label>
+            <button type="button" id="save-net" class="btn ghost compact">Save</button>
+          </div>
+          <p id="net-restart" class="net-restart hidden" role="status"></p>
           <a id="lan-url" class="lan-url hidden" href="#"></a>
         </div>
       </header>

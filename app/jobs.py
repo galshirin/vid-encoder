@@ -127,6 +127,14 @@ def is_paused() -> bool:
     return _queue_paused
 
 
+def has_running_job() -> bool:
+    if _current_job_id:
+        current = _jobs.get(_current_job_id)
+        if current and current.get("status") == "running":
+            return True
+    return any(job.get("status") == "running" for job in _jobs.values())
+
+
 async def enqueue(body: JobCreate) -> dict[str, Any]:
     ffmpeg_bin = find_ffmpeg()
     if not ffmpeg_bin:

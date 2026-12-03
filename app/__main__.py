@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import uvicorn
 
-from app.net import listen_host, listen_port
+from app.net import freeze_listen_config
 
 
 def main() -> None:
-    uvicorn.run("app.main:app", host=listen_host(), port=listen_port(), reload=False)
+    host, port = freeze_listen_config()
+    uvicorn.run("app.main:app", host=host, port=port, reload=False)
 
 
 if __name__ == "__main__":

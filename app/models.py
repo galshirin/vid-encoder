@@ -70,6 +70,11 @@ class DurationRequest(BaseModel):
     files: list[DurationFile] = Field(default_factory=list, max_length=64)
 
 
+class SettingsUpdate(BaseModel):
+    lan: Optional[bool] = None
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+
+
 class JobPublic(BaseModel):
     id: str
     status: JobStatus

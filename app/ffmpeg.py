@@ -67,12 +67,8 @@ class FFmpegError(RuntimeError):
     pass
 
 
-def _which(name: str) -> Optional[str]:
-    found = shutil.which(name)
-    if found:
-        return found
-    # Windows: also try name.exe via which (shutil.which already does on win32).
-    for directory in get_platform().ffmpeg_extra_bin_dirs():
+def _candidate_in_dirs(name: str, directories: tuple[str, ...]) -> Optional[str]:
+    for directory in directories:
         for candidate_name in (name, f"{name}.exe"):
             candidate = Path(directory) / candidate_name
             try:
@@ -84,6 +80,19 @@ def _which(name: str) -> Optional[str]:
             if candidate.is_file():
                 return str(candidate)
     return None
+
+
+def _which(name: str) -> Optional[str]:
+    from app.resources import bundled_ffmpeg_dirs
+
+    # Prefer binaries shipped inside the desktop app over PATH/Homebrew.
+    bundled = _candidate_in_dirs(name, bundled_ffmpeg_dirs())
+    if bundled:
+        return bundled
+    found = shutil.which(name)
+    if found:
+        return found
+    return _candidate_in_dirs(name, get_platform().ffmpeg_extra_bin_dirs())
 
 
 def find_ffmpeg() -> Optional[str]:

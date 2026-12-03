@@ -1,6 +1,15 @@
+# Python envs
 .venv/
+.venv-build/
 venv/
 env/
+
+# Packaging outputs (ship via GitHub Releases, not git)
+dist/
+build/
+packaging/macos/vendor/
+
+# Python cruft
 __pycache__/
 *.py[cod]
 *$py.class
@@ -10,8 +19,8 @@ __pycache__/
 .coverage
 htmlcov/
 *.egg-info/
-dist/
-build/
+
+# Local / secrets
 node_modules/
 .env
 .env.*

@@ -88,6 +88,50 @@ h1 {
   gap: 6px;
 }
 
+.net-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 10px;
+}
+
+.net-lan,
+.net-port {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.net-lan input {
+  margin: 0;
+}
+
+.net-port input {
+  width: 78px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+}
+
+.btn.compact {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.net-restart {
+  margin: 0;
+  color: var(--amber);
+  font-size: 12px;
+  text-align: right;
+  max-width: 280px;
+}
+
 .lan-url {
   font-family: var(--mono);
   font-size: 12px;

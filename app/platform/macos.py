@@ -42,6 +42,13 @@ class MacOSPlatform:
         )
 
     def ffmpeg_install_hint(self) -> str:
+        from app.resources import is_frozen
+
+        if is_frozen():
+            return (
+                "Bundled FFmpeg is missing from this app. "
+                "Reinstall Vid Encoder or place ffmpeg/ffprobe in the app Resources/bin folder."
+            )
         return (
             "FFmpeg is not installed or not on PATH. "
             "Install it with: brew install ffmpeg"

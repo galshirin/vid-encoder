@@ -1,0 +1,16 @@
+Vid Encoder — third-party notices (macOS app)
+
+This application bundles FFmpeg binaries under the GNU General Public License
+(GPL), version 2 or later, as built by the upstream static-build providers
+referenced at build time.
+
+Bundled FFmpeg license texts are copied into:
+
+  Contents/Resources/licenses/ffmpeg/
+
+See that folder's NOTICE.txt for the exact download URL used for this build,
+and the accompanying LICENSE.md / COPYING.* files from the FFmpeg project.
+
+Source code for FFmpeg is available from https://ffmpeg.org/ and
+https://github.com/FFmpeg/FFmpeg. On request, we will provide the
+corresponding source for the bundled binaries as required by the GPL.

@@ -324,7 +324,33 @@ async function loadStatus() {
   }
   applyFormDefaults();
   renderShortcuts(data.shortcuts || []);
+  renderNetworkSettings(data);
+}
+
+function renderNetworkSettings(data) {
+  const settings = (data && data.settings) || {};
+  const lanEnabled = $("lan-enabled");
+  const portInput = $("listen-port");
+  if (lanEnabled) lanEnabled.checked = Boolean(settings.lan);
+  if (portInput && settings.port != null) portInput.value = String(settings.port);
+
+  const restart = $("net-restart");
+  if (restart) {
+    if (data.rebinding) {
+      restart.textContent = "Applying network settings…";
+      restart.classList.remove("hidden");
+    } else if (data.restart_required) {
+      restart.textContent = "Quit and reopen the app to apply network settings.";
+      restart.classList.remove("hidden");
+    } else {
+      restart.textContent = "";
+      restart.classList.add("hidden");
+    }
+  }
+
   const lan = $("lan-url");
+  if (!lan) return;
+  // API only populates urls.lan when LAN is enabled/active — show it whenever present.
   if (data.urls && data.urls.lan) {
     lan.href = data.urls.lan;
     lan.textContent = data.urls.lan;
@@ -332,6 +358,51 @@ async function loadStatus() {
     lan.title = "Open this on other computers on your network";
   } else {
     lan.classList.add("hidden");
+  }
+}
+
+async function saveNetworkSettings() {
+  const lanEnabled = $("lan-enabled");
+  const portInput = $("listen-port");
+  const saveBtn = $("save-net");
+  const port = Number(portInput && portInput.value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showError("Port must be an integer between 1 and 65535.");
+    return;
+  }
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const data = await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        lan: Boolean(lanEnabled && lanEnabled.checked),
+        port,
+      }),
+    });
+    showError("");
+    if (state.status) {
+      state.status.settings = data.settings;
+      state.status.restart_required = data.restart_required;
+      state.status.rebind_supported = data.rebind_supported;
+      state.status.rebinding = data.rebinding;
+      state.status.bind = data.bind;
+    }
+    if (data.rebinding) {
+      renderNetworkSettings({
+        settings: data.settings,
+        restart_required: data.restart_required,
+        rebinding: true,
+        urls: state.status && state.status.urls,
+        lan_active: state.status && state.status.lan_active,
+      });
+      // Desktop reloads the window after rebind; keep controls disabled briefly.
+      return;
+    }
+    await loadStatus();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    if (saveBtn && !(state.status && state.status.rebinding)) saveBtn.disabled = false;
   }
 }
 
@@ -957,6 +1028,8 @@ async function pickNative(kind) {
 }
 
 function bind() {
+  const saveNet = $("save-net");
+  if (saveNet) saveNet.addEventListener("click", () => saveNetworkSettings());
   document.querySelectorAll("input[name=preset]").forEach((el) =>
     el.addEventListener("change", () => {
       updatePresetBlurb();

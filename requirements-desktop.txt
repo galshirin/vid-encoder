@@ -1,0 +1,5 @@
+# Desktop / packaging extras only.
+# Runtime deps still come from requirements.txt — install both when building:
+#   pip install -r requirements.txt -r requirements-desktop.txt
+pywebview>=5,<6
+pyinstaller>=6,<7

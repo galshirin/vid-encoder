@@ -4,7 +4,10 @@ from app.history import append_record, record_from_job
 from app.main import app
 
 
-def test_index_and_status():
+def test_index_and_status(tmp_path, monkeypatch):
+    monkeypatch.setenv("VID_ENCODER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("VID_ENCODER_HOST", raising=False)
+    monkeypatch.delenv("VID_ENCODER_PORT", raising=False)
     with TestClient(app) as client:
         home = client.get("/")
         assert home.status_code == 200
@@ -14,6 +17,7 @@ def test_index_and_status():
         assert "Encoder profile" not in home.text
         assert 'id="profile"' not in home.text
         assert "History" in home.text
+        assert 'id="lan-enabled"' in home.text
         status = client.get("/api/status")
         assert status.status_code == 200
         data = status.json()
@@ -23,14 +27,48 @@ def test_index_and_status():
         assert "platform" in data
         assert data["defaults"]["preset"] == "speed"
         assert isinstance(data["defaults"]["codec"], str)
-        assert data["bind"]["host"] == "0.0.0.0"
+        assert data["bind"]["host"] == "127.0.0.1"
         assert data["bind"]["port"] == 8080
+        assert data["settings"] == {"lan": False, "port": 8080}
+        assert data["lan_active"] is False
         assert data["urls"]["localhost"] == "http://127.0.0.1:8080"
+        assert data["urls"]["lan"] is None
         assert data["auth_required"] is False
         jobs = client.get("/api/jobs")
         assert jobs.status_code == 200
         assert "jobs" in jobs.json()
         assert "history" in jobs.json()
+
+
+def test_settings_api_persists(tmp_path, monkeypatch):
+    monkeypatch.setenv("VID_ENCODER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("VID_ENCODER_HOST", raising=False)
+    monkeypatch.delenv("VID_ENCODER_PORT", raising=False)
+    with TestClient(app) as client:
+        res = client.put("/api/settings", json={"lan": True, "port": 9090})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["settings"] == {"lan": True, "port": 9090}
+        assert body["rebind_supported"] is False
+        assert body["rebinding"] is False
+        assert body["restart_required"] is True
+        got = client.get("/api/settings")
+        assert got.status_code == 200
+        assert got.json()["settings"] == {"lan": True, "port": 9090}
+
+
+def test_settings_blocked_while_job_running(tmp_path, monkeypatch):
+    monkeypatch.setenv("VID_ENCODER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("VID_ENCODER_HOST", raising=False)
+    monkeypatch.delenv("VID_ENCODER_PORT", raising=False)
+    monkeypatch.setattr("app.main.has_running_job", lambda: True)
+    with TestClient(app) as client:
+        before = client.get("/api/settings").json()["settings"]
+        res = client.put("/api/settings", json={"lan": True, "port": 9090})
+        assert res.status_code == 409
+        assert "running" in res.json()["detail"].lower()
+        after = client.get("/api/settings").json()["settings"]
+        assert after == before
 
 
 def test_browse_durations_skips_non_media(tmp_path, monkeypatch):

@@ -2,7 +2,7 @@
 
 Local web app for hardware-accelerated video encoding on **macOS** (VideoToolbox) and **Windows** (NVIDIA NVENC). It runs FFmpeg, copies audio, writes MP4 with faststart, and keeps a one-at-a-time job queue. Software `libx264` / `libx265` are also offered when present (labeled as software / slower).
 
-The UI is bound to **0.0.0.0:8080**, so this machine and other devices on the same LAN can use it. There is no HTTPS and no port forwarding.
+By default the UI binds **127.0.0.1:8080** (this machine only). Turn on **LAN access** in the header and restart to listen on all interfaces; the port is configurable. There is no HTTPS and no port forwarding.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ The UI is bound to **0.0.0.0:8080**, so this machine and other devices on the sa
   - macOS: `h264_videotoolbox` / `hevc_videotoolbox` (plus optional `libx264` / `libx265`)
   - Windows: `h264_nvenc` / `hevc_nvenc` (plus optional `libx264` / `libx265`)
 
-Phase 1 does **not** include Intel QSV, AMD AMF, UNC/SMB path browsing on Windows, or an installer.
+Phase 1 does **not** include Intel QSV, AMD AMF, UNC/SMB path browsing on Windows, or a notarized installer. A macOS desktop `.app` zip build is available (unsigned / ad-hoc).
 
 ### Python 3 (macOS)
 
@@ -88,14 +88,55 @@ pip install -r requirements.txt
 python -m app
 ```
 
-Then open [http://127.0.0.1:8080](http://127.0.0.1:8080). The header also shows a LAN URL for other computers. Default bind is **0.0.0.0:8080**.
+Then open [http://127.0.0.1:8080](http://127.0.0.1:8080). LAN is **off** by default; enable it in the header (then restart) to show a LAN URL for other computers. Day-to-day development still uses `./run.sh` (or `.\run.ps1` on Windows).
+
+## macOS app (desktop)
+
+The desktop build is a windowed `.app` (PyInstaller + pywebview) with a local uvicorn server and **bundled FFmpeg**. Binaries are **not** stored in git — download them from **GitHub Releases**, or build locally.
+
+### Download (GitHub Releases)
+
+1. Open the repo **Releases** page.
+2. Download `Vid-Encoder-macos-arm64.zip` for the tag you want.
+3. Unzip, then **right-click → Open** the first time (unsigned / Gatekeeper). Double-click alone may be blocked.
+
+### Build with GitHub Actions (private free repo)
+
+Workflow: [`.github/workflows/macos-app.yml`](.github/workflows/macos-app.yml) (macOS arm64).
+
+- **Preferred:** push a version tag so a Release is created and the zip is attached:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+- **Manual:** Actions → **macOS app** → **Run workflow** (uploads a workflow artifact; no Release unless you tagged).
+
+macOS runners draw from the free private-repo compute allowance — use tags / manual runs, not every commit.
+
+### Build locally
+
+```bash
+./scripts/macos/build_app.sh
+```
+
+That creates `.venv-build`, installs `requirements.txt` + `requirements-desktop.txt`, fetches static ffmpeg/ffprobe into `packaging/macos/vendor/` (gitignored), runs PyInstaller, copies binaries into `Contents/Resources/bin/`, ad-hoc codesigns, and writes:
+
+- `dist/Vid Encoder.app`
+- `dist/Vid-Encoder-macos-$(uname -m).zip`
+
+**FFmpeg (GPL):** the app bundles ffmpeg/ffprobe. License texts and a redistribution notice land under `Contents/Resources/licenses/`. Source offer details are in that NOTICE (and the matching FFmpeg GitHub tag used at fetch time).
+
+**LAN / port:** desktop defaults keep LAN **off**. Toggle LAN and the listen port in the UI and Save — the desktop app rebinds in place (blocked while a job is running). `python -m app` still needs a process restart for bind changes.
 
 ## Access from another computer
 
 1. Start the app on the machine that has FFmpeg / the GPU encoder.
-2. Copy the LAN URL from the UI (or `http://<lan-ip>:8080`).
-3. On the other device, open that URL. Use **Browse** or paste absolute paths. Do **not** use **Open… / Save…** remotely — those native dialogs appear on the host only.
-4. The host OS may prompt to allow incoming connections for Python.
+2. Enable **LAN access** in the header, set a port if needed, and Save (desktop rebinds automatically; wait if a job is running).
+3. Copy the LAN URL from the UI (or `http://<lan-ip>:<port>`).
+4. On the other device, open that URL. Use **Browse** or paste absolute paths. Do **not** use **Open… / Save…** remotely — those native dialogs appear on the host only.
+5. The host OS may prompt to allow incoming connections.
 
 Optional shared token (off by default so localhost keeps working):
 
@@ -106,7 +147,7 @@ python -m app
 
 Clients then send `X-Vid-Encoder-Token` or open `http://<lan-ip>:8080/?token=your-secret`.
 
-Bind/port overrides: `VID_ENCODER_HOST` (default `0.0.0.0`), `VID_ENCODER_PORT` (default `8080`).
+Bind/port overrides: `VID_ENCODER_HOST` / `VID_ENCODER_PORT` win over the saved UI settings. Without overrides, defaults come from `~/.vid-encoder/settings.json` (`lan: false`, `port: 8080` → host `127.0.0.1`).
 
 ## Encode behavior
 
@@ -170,4 +211,4 @@ Tests cover command construction per backend, codec probing (mocked), and path r
 - HEVC playback in QuickTime/Safari needs the `hvc1` tag, which is always set for HEVC outputs.
 - Native file dialogs only appear on the machine running the server. Remote clients must Browse or paste paths.
 - Binding to `0.0.0.0` exposes the UI on your LAN. Anyone on that network can queue encodes unless `VID_ENCODER_TOKEN` is set.
-- Phase 2 candidates: Intel QSV, AMD AMF, Windows UNC browsing, packaging/installer, CI matrix.
+- Phase 2 candidates: Intel QSV, AMD AMF, Windows UNC browsing, notarized installer, multi-arch CI.

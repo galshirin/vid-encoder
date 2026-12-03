@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any, Optional
 
 from contextlib import asynccontextmanager
@@ -26,6 +25,7 @@ from app.history import clear_history, delete_record, list_history
 from app.jobs import (
     clear_finished,
     enqueue,
+    has_running_job,
     is_paused,
     notify_snapshot,
     remove_or_cancel,
@@ -35,8 +35,19 @@ from app.jobs import (
     subscribe,
     unsubscribe,
 )
-from app.models import DurationRequest, JobCreate, PathBody, PickSaveBody
-from app.net import access_token, listen_host, listen_port, public_urls
+from app.models import DurationRequest, JobCreate, PathBody, PickSaveBody, SettingsUpdate
+from app.net import (
+    access_token,
+    binds_lan,
+    configured_lan,
+    configured_port,
+    freeze_listen_config,
+    listen_host,
+    listen_port,
+    predicted_listen,
+    public_urls,
+    restart_required,
+)
 from app.paths import (
     PathError,
     list_dir,
@@ -47,11 +58,15 @@ from app.paths import (
     validate_input_file,
     validate_output_file,
 )
+from app.resources import static_dir
+from app.runtime_server import is_rebinding, rebind_supported, schedule_rebind
+from app.settings import load_settings, save_settings
 
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = static_dir()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    freeze_listen_config()
     start_worker()
     yield
 
@@ -98,9 +113,60 @@ async def status() -> dict[str, Any]:
     payload["paused"] = is_paused()
     payload["shortcuts"] = shortcuts()
     payload["bind"] = {"host": listen_host(), "port": listen_port()}
+    payload["settings"] = {
+        "lan": configured_lan(),
+        "port": configured_port(),
+    }
     payload["urls"] = public_urls()
+    payload["lan_active"] = binds_lan()
+    payload["restart_required"] = restart_required()
+    payload["rebind_supported"] = rebind_supported()
+    payload["rebinding"] = is_rebinding()
     payload["auth_required"] = bool(access_token())
     return payload
+
+
+@app.get("/api/settings")
+async def get_settings() -> dict[str, Any]:
+    return {
+        "settings": load_settings(),
+        "bind": {"host": listen_host(), "port": listen_port()},
+        "restart_required": restart_required(),
+        "rebind_supported": rebind_supported(),
+        "rebinding": is_rebinding(),
+    }
+
+
+@app.put("/api/settings")
+async def put_settings(body: SettingsUpdate) -> dict[str, Any]:
+    if body.lan is None and body.port is None:
+        raise HTTPException(status_code=400, detail="Provide lan and/or port")
+    if is_rebinding():
+        raise HTTPException(status_code=409, detail="Network settings are already being applied")
+
+    current = load_settings()
+    next_lan = bool(current["lan"] if body.lan is None else body.lan)
+    next_port = int(current["port"] if body.port is None else body.port)
+    next_host, next_bind_port = predicted_listen(next_lan, next_port)
+    needs_rebind = next_host != listen_host() or next_bind_port != listen_port()
+    if needs_rebind and has_running_job():
+        raise HTTPException(
+            status_code=409,
+            detail="Can't change network settings while a job is running",
+        )
+
+    saved = save_settings(lan=next_lan, port=next_port)
+    rebinding = False
+    if needs_rebind and rebind_supported():
+        schedule_rebind()
+        rebinding = True
+    return {
+        "settings": saved,
+        "bind": {"host": listen_host(), "port": listen_port()},
+        "restart_required": needs_rebind and not rebinding,
+        "rebind_supported": rebind_supported(),
+        "rebinding": rebinding,
+    }
 
 
 @app.post("/api/probe")
